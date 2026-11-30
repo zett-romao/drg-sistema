@@ -6771,18 +6771,42 @@ function exportRecibosCsv(){
 function renderDecimoTerceiro(){
   const ano=parseInt(val('dec-ano')||currentAno());
   const statusFilt=val('dec-status-filter')||'ativo';
-  let emps=_filtrarEmpsPorEscopo(State.employees).slice();
-  if(statusFilt!=='all') emps=emps.filter(e=>(e.status||'ativo')===statusFilt);
-  emps.sort((a,b)=>a.nome.localeCompare(b.nome));
+  // "Ativos" aqui = COM VÍNCULO: afastado INSS e licença-maternidade continuam
+  // empregados e têm direito ao 13º. Antes o filtro era status==='ativo' e eles
+  // sumiam da lista (67 colaboradores, 64 na tela) — inclusive depois de importados. #dec13-vinculo
+  const todosEsc=_filtrarEmpsPorEscopo(State.employees||[]);
+  const _st=e=>(e.status||'ativo');
+  let emps=todosEsc.slice();
+  if(statusFilt==='ativo') emps=emps.filter(e=>_st(e)!=='inativo');
+  else if(statusFilt!=='all') emps=emps.filter(e=>_st(e)===statusFilt);
+  emps.sort((a,b)=>(a.nome||'').localeCompare(b.nome||'','pt-BR'));
 
   const recMap={};
   (State.decimoTerceiro||[]).filter(r=>r.ano===ano).forEach(r=>{ recMap[r.employeeId]=r; });
+
+  // Contagem à vista: quantos aparecem e por que os outros não aparecem.
+  const cont=document.getElementById('dec-contagem');
+  if(cont){
+    const mostrados=new Set(emps.map(e=>e.id));
+    const afast=emps.filter(e=>_st(e)!=='ativo'&&_st(e)!=='inativo').length;
+    const inat=todosEsc.filter(e=>_st(e)==='inativo'&&!mostrados.has(e.id)).length;
+    const foraEsc=(State.employees||[]).length-todosEsc.length;
+    const recOcultos=Object.keys(recMap).filter(id=>!mostrados.has(id)).length;
+    const partes=[];
+    if(inat) partes.push(`${inat} inativo${inat>1?'s':''} (desligado — 13º vai na rescisão)`);
+    if(foraEsc>0) partes.push(`${foraEsc} de postos fora do seu acesso`);
+    cont.innerHTML=`<strong>${emps.length}</strong> colaborador${emps.length!==1?'es':''} na lista`
+      +(afast?` · inclui ${afast} afastado${afast>1?'s':''}/licença`:'')
+      +(partes.length?` · fora da lista: ${partes.join(', ')}`:'')
+      +(recOcultos?` · <a href="#" onclick="setVal('dec-status-filter','all');renderDecimoTerceiro();return false" style="color:#c0392b;font-weight:600">⚠ ${recOcultos} 13º lançado${recOcultos>1?'s':''} de quem não está nesta lista — ver todos</a>`:'');
+  }
 
   const tbody=document.getElementById('dec-tbody');
   if(!tbody) return;
   if(emps.length===0){ tbody.innerHTML='<tr><td colspan="11" style="text-align:center;padding:20px">Nenhum colaborador.</td></tr>'; return; }
 
   let totalBruto=0,totalINSS=0,totalIRRF=0,totalFGTS=0,totalLiq=0;
+  const podePagar=!!getUserModules(Auth.currentUser).pagamentosLancar;
   const _refDecL=`${ano}-12-31`;
   const rows=emps.map((emp,i)=>{
     const mesesDir=_avosDecimo(emp,ano);
@@ -6801,15 +6825,19 @@ function renderDecimoTerceiro(){
     const badge=status==='pago'?'<span class="badge badge-success">Pago</span>':status==='parcial'?'<span class="badge badge-warning">Parcial</span>':'<span class="badge badge-muted">Pendente</span>';
     const mk=f=>v.daContab[f]?' <span title="Valor da folha da contabilidade" style="font-size:11px">📥</span>':'';
     const seloContab=rec.contab?`<div style="font-size:10px;color:#00695C;margin-top:2px" title="Importado de ${esc(rec.contab.arquivo||'arquivo')} em ${rec.contab.importadoEm?formatDateBr(String(rec.contab.importadoEm).slice(0,10)):'—'}">📥 Contab.</div>`:'';
+    const stEmp=emp.status||'ativo';
+    const tagSt=stEmp==='ativo'?'':`<div style="font-size:10px;color:#8D6E63">${({afastado:'Afastado INSS','licenca-maternidade':'Licença-maternidade',inativo:'Inativo'})[stEmp]||esc(stEmp)}</div>`;
+    const btnPagar=(podePagar && status!=='pago')
+      ? ` <button class="btn btn-sm" style="background:#00695C;color:#fff;border-color:#00695C" title="Lançar o pagamento ${status==='parcial'?'da 2ª parcela':'da 1ª parcela'} (vai para Aprovações)" onclick="pagarDecimoTerceiro('${emp.id}')">💸 Pagar</button>`:'';
     return `<tr>
-      <td>${i+1}</td><td>${emp.registro||'—'}</td><td>${emp.nome}</td>
+      <td>${i+1}</td><td>${emp.registro||'—'}</td><td>${esc(emp.nome||'')}${tagSt}</td>
       <td style="text-align:center">${mesesDir}/12</td>
       <td>${fmtMoney(bruto)}${mk('bruto')}</td><td>${fmtMoney(parc1)}${mk('parc1')}</td>
       <td style="color:#c0392b">(${fmtMoney(inss)})${mk('inss')}</td>
       <td style="color:#c0392b">(${fmtMoney(irrf)})${mk('irrf')}</td>
       <td style="color:#1a3a6b">${fmtMoney(fgts)}${mk('fgts')}</td>
       <td>${fmtMoney(parc2)}${mk('parc2')}</td><td>${badge}${seloContab}</td>
-      <td><button class="btn btn-sm btn-outline-primary" onclick="openDecimoTerceiro('${emp.id}')"><i class="fa-solid fa-pen-to-square"></i></button></td>
+      <td style="white-space:nowrap"><button class="btn btn-sm btn-outline-primary" title="Conferir / editar" onclick="openDecimoTerceiro('${emp.id}')"><i class="fa-solid fa-pen-to-square"></i></button>${btnPagar}</td>
     </tr>`;
   });
   tbody.innerHTML=rows.join('');
@@ -6932,11 +6960,53 @@ async function saveDecimoTerceiro(){
   setBtnLoading(btn,true,'');
   try {
     await DB.save('decimoTerceiro',rec);
+    // Garante o registro no State já (o "💸 Pagar" logo depois precisa achá-lo).
+    const _arr=State.decimoTerceiro||(State.decimoTerceiro=[]);
+    const _ix=_arr.findIndex(r=>r.id===rec.id); if(_ix>=0) _arr[_ix]=rec; else _arr.push(rec);
     closeModal('modal-decimo-terceiro');
-    toast('13º Salário salvo!');
+    toast('✓ 13º Salário salvo!');
     Auth.log('DEC_TERCEIRO_SAVED',Auth.currentUser.username,`${emp.nome} / ${ano}`);
-  } catch(e){ toast('Erro ao salvar.','error'); }
+    return rec;
+  } catch(e){ toast('Erro ao salvar o 13º: '+(e&&e.message||e),'error'); return null; }
   finally{ setBtnLoading(btn,false,'<i class="fa-solid fa-floppy-disk"></i> Salvar'); }
+}
+
+// 💸 Pagar o 13º: abre o Pagamento Avulso JÁ amarrado ao registro do 13º (dossiê),
+// com a parcela certa: pendente → 1ª parcela; parcial → 2ª (líquida). Vai para
+// Aprovações com 2FA, como todo PIX. Antes não havia caminho da tela do 13º até o
+// pagamento — ficava escondido em Pagamentos → Avulso → "Referente a". #dec13-pagar
+async function pagarDecimoTerceiro(empId, doModal){
+  if(!getUserModules(Auth.currentUser).pagamentosLancar){
+    toast('Seu perfil não pode lançar pagamentos — peça a permissão "Lançar Pagamentos".','error'); return;
+  }
+  const emp=(State.employees||[]).find(e=>e.id===empId); if(!emp) return;
+  const ano=parseInt((doModal?val('dec-modal-ano'):val('dec-ano'))||currentAno(),10);
+  let rec;
+  if(doModal){
+    // O que está na tela é o que vai ser pago: grava primeiro.
+    const b=document.getElementById('btn-dec-pagar');
+    if(b){ b.disabled=true; b.innerHTML='⏳ Salvando... aguarde'; }
+    try{ rec=await saveDecimoTerceiro(); }
+    finally{ if(b){ b.disabled=false; b.innerHTML='💸 Salvar e pagar'; } }
+    if(!rec) return;
+  } else {
+    rec=(State.decimoTerceiro||[]).find(r=>r.employeeId===empId&&r.ano===ano);
+    if(!rec){
+      // Sem registro gravado não há o que amarrar no dossiê: abre o 13º para conferir.
+      openDecimoTerceiro(empId);
+      toast('Confira os valores e clique em "💸 Salvar e pagar".','info');
+      return;
+    }
+  }
+  if(rec.status==='pago'){ toast(`O 13º ${ano} de ${emp.nome} já está marcado como Pago.`,'info'); return; }
+  const segunda=rec.status==='parcial';
+  const valor=+(segunda?rec.parc2:rec.parc1)||0;
+  openPagamentoAvulsoModal(empId);
+  setVal('pag-avulso-ref-tipo','decimoterceiro');
+  pagAvulsoRefTipoChange();
+  setVal('pag-avulso-ref-id',rec.id);
+  setVal('pag-avulso-desc',`13º Salário ${ano} — ${segunda?'2ª parcela (líquida)':'1ª parcela'}`);
+  if(valor>0) setVal('pag-avulso-valor',valor.toFixed(2));
 }
 
 function printDecimoTerceiro(){

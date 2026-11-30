@@ -2208,11 +2208,17 @@
               <div class="form-group" style="min-width:160px">
                 <label>Status Colaborador</label>
                 <select id="dec-status-filter" class="form-control" onchange="renderDecimoTerceiro()">
-                  <option value="ativo">Ativos</option>
+                  <option value="ativo">Com vínculo (ativos + afastados)</option>
                   <option value="all">Todos</option>
                   <option value="inativo">Inativos</option>
                 </select>
               </div>
+            </div>
+            <div id="dec-contagem" style="font-size:13px;color:#37474F;margin-top:8px"></div>
+            <div style="font-size:13px;color:#00695C;background:#E0F2F1;border-radius:6px;padding:8px 12px;margin-top:8px">
+              <strong>Como pagar:</strong> confira a linha (✏️) e clique em <strong>💸 Pagar</strong>. O pagamento já sai ligado ao 13º daquele colaborador
+              (1ª parcela; depois que ela estiver marcada como paga, a 2ª) e vai para <strong>Aprovações</strong>, onde é liberado com 2FA.
+              Depois de pago, marque o status da parcela no ✏️.
             </div>
           </div>
         </div>
@@ -5218,6 +5224,8 @@
       <button class="btn btn-outline" onclick="printDecimoTerceiro()"><i class="fa-solid fa-print"></i> Imprimir Recibo</button>
       <button class="btn btn-outline" onclick="closeModal('modal-decimo-terceiro')">Cancelar</button>
       <button class="btn btn-primary" onclick="saveDecimoTerceiro()"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
+      <button class="btn" id="btn-dec-pagar" style="background:#00695C;color:#fff;border-color:#00695C" onclick="pagarDecimoTerceiro(val('dec-modal-emp-id'),true)"
+        title="Grava o 13º e abre o pagamento já ligado a ele (1ª parcela; se a 1ª já foi paga, a 2ª). Vai para Aprovações.">💸 Salvar e pagar</button>
     </div>
   </div>
 </div>
@@ -8521,6 +8529,6 @@
 })();
 </script>
 
-  <script src="app.js?v=20261125b-esc-fecha-modal"></script>
+  <script src="app.js?v=20261130a-dec13-vinculo-pagar"></script>
 </body>
 </html>

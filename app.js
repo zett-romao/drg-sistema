@@ -33992,6 +33992,10 @@ async function openPontoManual(){
       });
     });
   }
+  // Foto do que veio do banco, campo a campo: é assim que se sabe depois se o operador
+  // MEXEU no campo ou se ele só está velho. #batida-tela-velha
+  _getPontoManualCards().forEach(card=>card.querySelectorAll('.pm-entrada,.pm-saida,.pm-int-ini,.pm-int-fim')
+    .forEach(inp=>{ inp.dataset.orig = inp.value || ''; }));
   // 🔒 Suspensão disciplinar: a hora do ato vira a saída do dia. Vem depois do preenchimento
   // pelo payroll salvo justamente pra respeitar batida existente. #susp-ponto
   try{ _aplicarSuspensoesNaGrade(empId, mes, ano); }catch(e){ console.warn('suspensao na grade', e); }
@@ -34110,7 +34114,41 @@ function _updatePontoOrigemMarker(input){
   }
 }
 
+// 🔒 BATIDA NÃO MORRE POR TELA VELHA (30/11/2026). A grade do Ponto Manual é preenchida
+// UMA vez, ao abrir. Se o colaborador bate pelo app DEPOIS disso e alguém salva/aplica/
+// recalcula com a grade aberta, os campos da tela (vazios) iam para o banco por cima da
+// batida — e o _geo, que vem do State ao vivo, ficava: horário "" com GPS gravado.
+// Caso real: Shayene (reg. 67), dias 27 e 30/11 — a batida das 06:58 sumiu e às 13:01 o
+// app ofereceu "Entrada" de novo. Regra: campo que o operador NÃO mexeu (valor ainda igual
+// ao que veio do banco) acompanha o banco; campo editado vale o que o operador pôs.
+// Só PREENCHE com o que o banco tem — nunca apaga campo da tela. #batida-tela-velha
+function _sincronizarPontoManualComBanco(){
+  const cards=_getPontoManualCards(); if(!cards.length) return 0;
+  const empId=val('payroll-employee');
+  const mes=parseInt(val('payroll-mes')), ano=parseInt(val('payroll-ano'));
+  const p=(State.payrolls||[]).find(x=>x.employeeId===empId&&x.mes==mes&&x.ano==ano);
+  const diasDb=(p&&Array.isArray(p.pontoManualDias))?p.pontoManualDias:[];
+  if(!diasDb.length) return 0;
+  let n=0;
+  cards.forEach(card=>{
+    const d=diasDb.find(x=>x&&x.dia===parseInt(card.dataset.dia)); if(!d) return;
+    [['entrada','.pm-entrada'],['saida','.pm-saida'],['intIni','.pm-int-ini'],['intFim','.pm-int-fim']].forEach(([k,sel])=>{
+      const inp=card.querySelector(sel); if(!inp) return;
+      if(inp.dataset.orig==null) return;               // grade sem foto (fluxo antigo): não arrisca
+      if((inp.value||'')!==inp.dataset.orig) return;   // operador mexeu: vale o dele
+      const fresh=d[k]||'';
+      if(!fresh || fresh===inp.value) return;
+      inp.value=fresh; inp.dataset.orig=fresh;
+      inp.dataset.origem=d[k+'_origem']||(d[k+'_geo']?'app':'manual');
+      try{ _updatePontoOrigemMarker(inp); }catch(_){}
+      n++;
+    });
+  });
+  return n;
+}
+
 function _collectPontoManualDias(){
+  _sincronizarPontoManualComBanco();   // #batida-tela-velha
   const dias=[];
   _getPontoManualCards().forEach(card=>{
     const e  = card.querySelector('.pm-entrada');
@@ -34350,6 +34388,7 @@ function calcResumoManual(){
   if(_modMC) minContratados=_modeloMinContratados(_modMC);
   const existingPayroll=State.payrolls.find(p=>p.employeeId===empId&&p.mes==mes&&p.ano==ano);
   if(emp && _usaFdsLivreResolve(emp.escala)){ _fdsLivreCtxDias=_collectPontoManualDias(); _fdsLivreCtxEmp=empId; }
+  _sincronizarPontoManualComBanco();   // grade aberta antes da batida do app não apaga a batida. #batida-tela-velha
   cards.forEach(card=>{
     const dia=parseInt(card.dataset.dia);
     const diaSem=parseInt(card.dataset.semana);
@@ -35314,6 +35353,7 @@ async function applyPontoManual(){
   if(_modMC) minContratados=_modeloMinContratados(_modMC);
   const existingPayroll=State.payrolls.find(p=>p.employeeId===empId&&p.mes==mes&&p.ano==ano);
   if(emp && _usaFdsLivreResolve(emp.escala)){ _fdsLivreCtxDias=_collectPontoManualDias(); _fdsLivreCtxEmp=empId; }
+  _sincronizarPontoManualComBanco();   // grade aberta antes da batida do app não apaga a batida. #batida-tela-velha
   cards.forEach(card=>{
     const dia=parseInt(card.dataset.dia);
     const diaSem=parseInt(card.dataset.semana);
@@ -35483,6 +35523,7 @@ function printPreviewParcial(){
   const _pvMes=parseInt(val('payroll-mes')||currentMes());
   const _pvAno=parseInt(val('payroll-ano')||currentAno());
   if(emp && _usaFdsLivreResolve(emp.escala)){ _fdsLivreCtxDias=_collectPontoManualDias(); _fdsLivreCtxEmp=empId; }
+  _sincronizarPontoManualComBanco();   // grade aberta antes da batida do app não apaga a batida. #batida-tela-velha
   cards.forEach(card=>{
     const dia=parseInt(card.dataset.dia);
     const diaSem=parseInt(card.dataset.semana);
@@ -39832,6 +39873,7 @@ async function _carregarDadosPosLogin(){
   });
   DB.listen('payrolls', data => {
     State.payrolls = data;
+    try{ if(_sincronizarPontoManualComBanco()>0 && typeof calcResumoManual==='function') calcResumoManual(); }catch(_){}   // #batida-tela-velha
     _resetPrimTrab12x36Cache();   // ponto mudou → recalcula a âncora 12x36 (1º dia batido)
     if(State.currentSection==='payroll') renderPayrollHistory(val('payroll-employee'));
     if(State.currentSection==='dashboard') renderDashboard();

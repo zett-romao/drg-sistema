@@ -571,7 +571,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-storage-compat.js"></script>
-<script src="firebase-config.js?v=20260527e"></script>
+<script src="firebase-config.js?v=20261130a"></script>
 
 <script>
 'use strict';
@@ -581,7 +581,7 @@ try{ window.__APP_BOOTED = true; }catch(_){}
 // ─── VERSÃO DO APP DO COLABORADOR ─────────────────────────────────────────────
 // Bumpe SEMPRE em conjunto com o CACHE do ponto-sw.js e o ?v= do firebase-config.
 // Formato: AA.MM.DD + letra (a, b, c...) — alinhado com o nome do cache.
-const PONTO_VERSION = '26.08.10a';
+const PONTO_VERSION = '26.11.30a';
 // Exibe a versão no rodapé (script roda após o DOM, então o elemento já existe)
 (function _setVersionTag(){
   const t = document.getElementById('app-version-tag');
@@ -657,7 +657,7 @@ if ('serviceWorker' in navigator) {
   // significa que uma versão NOVA acabou de assumir → mostra o banner.
   const _swInicial = !!navigator.serviceWorker.controller;
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('ponto-sw.js?v=57').then(reg => {
+    navigator.serviceWorker.register('ponto-sw.js?v=58').then(reg => {
       // Re-checa por nova versão quando o app volta pra frente
       // e periodicamente (a cada 30 min) enquanto fica aberto.
       const checar = () => { try{ reg.update(); }catch(_){} };
@@ -1258,8 +1258,21 @@ function _diaJornada(){
   const now=new Date();
   const base={dia:now.getDate(), mes:now.getMonth()+1, ano:now.getFullYear()};
   const emp=currentEmp||{};
-  const ent=emp.horarioEntrada?timeToMin(emp.horarioEntrada):null;
-  const sai=emp.horarioSaida?timeToMin(emp.horarioSaida):null;
+  // 🔒 O TURNO DE HOJE vem da escala VIGENTE (override do dia → período → cadastro), igual
+  // à janela de batida (_jornadaHoje). Antes vinha só do CADASTRO: troca de turno lançada
+  // como período ("Troca de turno" 19–07 → 07–19) deixava o app achando que a pessoa era
+  // da noite — tudo antes das 13h caía na VÉSPERA e às 13:01 o app pedia "Entrada" de novo.
+  // Caso real: Shayene (reg. 67), 28 e 30/11/2026. Período vigente manda sozinho: flag
+  // noturna e escala do cadastro não valem quando há período. Folga no dia → cadastro
+  // (a véspera pode ter sido plantão noturno). #turno-vigente-jornada
+  let _vigJ=null; try{ _vigJ=_vigenciaEscalaHoje(emp); }catch(_){}
+  const _usaVig=!!(_vigJ && _vigJ.tipo!=='folga' && (_vigJ.horarioEntrada||_vigJ.horarioSaida||_vigJ.escala));
+  const _hE = _usaVig ? (_vigJ.horarioEntrada||'') : emp.horarioEntrada;
+  const _hS = _usaVig ? (_vigJ.horarioSaida||'')   : emp.horarioSaida;
+  const _escJ = _usaVig ? (_vigJ.escala||'') : (emp.escala||'');
+  const _flagNot = _usaVig ? !!_vigJ.turnoNoturno : !!emp.turnoNoturno;
+  const ent=_hE?timeToMin(_hE):null;
+  const sai=_hS?timeToMin(_hS):null;
   const nowMin=now.getHours()*60+now.getMinutes();
   // Véspera (calendário) e seu registro na folha ATUAL. A competência (26→25) já traz
   // os dias 26-31 do mês anterior, então a virada 30/31→01 NÃO perde a jornada. #ponto-noturno-virada
@@ -1273,10 +1286,10 @@ function _diaJornada(){
                               && timeToMin(recOntem.entrada) >= 16*60);
   // Turno noturno: flag marcada, OU saída antes da entrada (cruza meia-noite),
   // OU entrada a partir das 17h, OU turno aberto na véspera (12x36/escala).
-  const ehNoturno = !!emp.turnoNoturno
+  const ehNoturno = _flagNot
     || (ent!=null && sai!=null && sai<ent)
     || (ent!=null && ent>=17*60)
-    || _escala12x36NoturnaPonto(emp.escala||'')   // variantes 12x36-19-07 / 18-06 mesmo sem horário/flag. #virada-competencia-noturno
+    || _escala12x36NoturnaPonto(_escJ)   // variantes 12x36-19-07 / 18-06 mesmo sem horário/flag. #virada-competencia-noturno
     || turnoAbertoOntem;
   if(!ehNoturno) return base;
   // Ponto de virada da jornada: meio do caminho entre a saída e a entrada previstas

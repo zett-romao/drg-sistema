@@ -263,6 +263,12 @@ const _fs = firebase.firestore();
 const _tenantId = new URLSearchParams(window.location.search).get('tenant')
                   || localStorage.getItem('drg_tenant')
                   || null;
+// Link exclusivo do usuário (?u=login, gerado no modal de usuário do Kronos): login preenchido. #usr-link
+(function(){
+  const u=(new URLSearchParams(window.location.search).get('u')||'').trim();
+  const el=document.getElementById('login-user');
+  if(u && el){ el.value=u; const p=document.getElementById('login-pass'); if(p) setTimeout(()=>p.focus(),300); }
+})();
 function dbCol(name){
   return _tenantId
     ? _fs.collection('tenants').doc(_tenantId).collection(name)

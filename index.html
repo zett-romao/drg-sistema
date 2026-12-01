@@ -5080,6 +5080,14 @@
         <i class="fa-solid fa-circle-info"></i>
         Deixe a senha em branco para manter a senha atual.
       </div>
+      <!-- Link exclusivo do usuário: já leva a empresa (?tenant) e o login (?u) preenchido. #usr-link -->
+      <div class="form-group" id="usr-link-group">
+        <label><i class="fa-solid fa-link" style="color:#1565C0"></i> Link exclusivo deste usuário</label>
+        <small style="color:var(--text-muted);font-size:11px;display:block;margin:-2px 0 6px">
+          Mande este link para a pessoa: abre direto na empresa certa com o <strong>usuário já preenchido</strong> — ela só digita a senha. O link não contém senha.
+        </small>
+        <div id="usr-link-body"></div>
+      </div>
       <div class="form-group" id="usr-device-row" style="display:none">
         <label><i class="fa-solid fa-laptop-code" style="color:#5C6BC0"></i> Dispositivos autorizados</label>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -8545,6 +8553,6 @@
 </script>
 
   <script src="folha-merge.js?v=20261130c"></script>
-  <script src="app.js?v=20261130e-prontuario-docs-storage"></script>
+  <script src="app.js?v=20261201a-usr-link"></script>
 </body>
 </html>

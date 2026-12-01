@@ -2474,6 +2474,7 @@ function _usrCopiarPermissoes(userId){
   if(!userId) return;
   const u=(Auth.users||[]).find(x=>x.id===userId); if(!u) return;
   _renderUsrPermissoes(getUserModules(u), getUserPerms(u));
+  _refreshUsrLink();   // o link do Supervisor depende das permissões copiadas. #usr-link
 }
 // Migração 1-clique: copia a permissão EFETIVA atual (via perfil) p/ dentro de cada usuário.
 async function migrarPerfisParaUsuarios(){
@@ -2523,7 +2524,7 @@ function openUserModal(id=null){
     roleSelect.appendChild(opt);
   });
   // Listener — toggla a visibilidade do bloco "Postos" e dos dispositivos conforme o perfil
-  roleSelect.onchange=()=>{ _toggleUsrPostosGroup(); _refreshUsrDeviceRow(); };
+  roleSelect.onchange=()=>{ _toggleUsrPostosGroup(); _refreshUsrDeviceRow(); _refreshUsrLink(); };
   // Popular checkboxes de postos
   _renderUsrPostosCheckboxes([]);
   document.getElementById('modal-user').classList.remove('hidden');
@@ -2558,6 +2559,10 @@ function openUserModal(id=null){
     _refreshUsrDeviceRow();
   }
   _toggleUsrPostosGroup();
+  // Link exclusivo: acompanha o nome digitado, o perfil e a permissão de Supervisor. #usr-link
+  const unEl=document.getElementById('usr-username'); if(unEl) unEl.oninput=_refreshUsrLink;
+  const permBox=document.getElementById('usr-permissoes'); if(permBox) permBox.onchange=_refreshUsrLink;
+  _refreshUsrLink();
 }
 
 // Bloco de dispositivos autorizados no modal de usuário (trava de N máquinas).
@@ -2602,6 +2607,53 @@ async function resetarDispositivoUsuario(id){
     if(State.currentSection==='users') renderUsersTable();
     if(val('usr-id')===id) _refreshUsrDeviceRow();
   }catch(e){ toast((e&&e.message)||'Erro ao resetar os dispositivos.','error'); }
+}
+
+// ===== Link exclusivo do usuário (modal Editar/Novo Usuário). #usr-link =====
+// Monta o endereço de acesso PRÓPRIO da pessoa: o app certo + ?tenant= (a empresa — sem ele,
+// um aparelho novo cai no modo legado/empresa errada) + ?u= (login preenchido). Nunca leva
+// senha. Quem tem "Autorizar batidas" ganha também o link do app de Supervisor.
+function _usrLinkBase(){ return location.href.replace(/[?#].*$/,'').replace(/[^/]*$/,''); }
+function _usrLinkUrl(arq, username){
+  const p=new URLSearchParams();
+  if(DB.tenantId) p.set('tenant', DB.tenantId);
+  if(username) p.set('u', username);
+  const q=p.toString();
+  return _usrLinkBase()+arq+(q?'?'+q:'');
+}
+function _refreshUsrLink(){
+  const body=document.getElementById('usr-link-body'); if(!body) return;
+  // Mesma normalização do saveUser (minúsculas, espaço → ponto) — o link tem de bater com o login gravado.
+  const username=(val('usr-username')||'').trim().toLowerCase().replace(/\s+/g,'.');
+  if(!username){
+    body.innerHTML='<div style="font-size:12px;color:var(--text-muted)">Preencha o nome de usuário para gerar o link.</div>';
+    return;
+  }
+  const links=[{nome:'Sistema (login principal)', arq:'index.html'}];
+  const chkAutz=document.querySelector('#usr-permissoes input[name="usrmod"][value="autorizarPonto"]');
+  if(val('usr-role')!=='master' && chkAutz && chkAutz.checked)
+    links.push({nome:'App de Supervisor (autorizar batidas)', arq:'supervisor.html'});
+  const novo=!val('usr-id');
+  body.innerHTML=links.map(l=>{
+    const url=_usrLinkUrl(l.arq, username);
+    const safe=url.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+    return `<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#f8fbff">
+      <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:3px">${l.nome}</div>
+      <div style="font-size:12px;color:#1565C0;font-family:monospace;word-break:break-all;margin-bottom:8px">${safe}</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px">
+        <button type="button" class="btn btn-sm btn-outline" style="min-height:40px" data-url="${safe}" onclick="_usrLinkCopiar(this)"><i class="fa-solid fa-copy"></i> Copiar link</button>
+        <a class="btn btn-sm btn-outline" style="min-height:40px;display:flex;align-items:center;justify-content:center;gap:6px" href="${safe}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square"></i> Abrir</a>
+      </div>
+    </div>`;
+  }).join('') + (novo?'<div style="font-size:11px;color:#E65100"><i class="fa-solid fa-triangle-exclamation"></i> O link só funciona depois de <strong>Salvar</strong> o usuário.</div>':'');
+}
+function _usrLinkCopiar(btn){
+  const url=btn.dataset.url, orig=btn.innerHTML;
+  const ok=()=>{ btn.innerHTML='<i class="fa-solid fa-check"></i> Copiado!'; btn.style.color='#1B5E20'; toast('✓ Link copiado — é só colar no WhatsApp/e-mail da pessoa.','success');
+    setTimeout(()=>{ btn.innerHTML=orig; btn.style.color=''; },2000); };
+  const falhou=()=>toast('Não consegui copiar — selecione o link acima e copie manualmente.','error');
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(ok).catch(falhou);
+  else falhou();
 }
 
 // Mostra o bloco de "Postos sob responsabilidade" só quando o perfil não é Master.
@@ -40361,6 +40413,12 @@ async function init(){
     DB.tenantId = localStorage.getItem('drg_tenant') || null;
   }
   if(DB.tenantId) console.info(`[DRG] Tenant ativo: ${DB.tenantId}`);
+  // Link exclusivo do usuário (?u=login): já deixa o usuário preenchido e o foco na senha. #usr-link
+  const _uFromUrl = (_urlParams.get('u')||'').trim();
+  if(_uFromUrl){
+    setVal('login-username', _uFromUrl);
+    setTimeout(()=>{ const p=document.getElementById('login-password'); if(p) p.focus(); }, 300);
+  }
 
   showLoading('Conectando ao Firebase...');
 

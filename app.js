@@ -82,20 +82,73 @@ const DB = {
     }
   },
 
-  // Salva/atualiza um documento (replace)
-  async save(col, record) {
+  // Salva/atualiza um documento (replace). Folha (payrolls) NUNCA é replace cego:
+  // passa pelo motor único de 3 vias numa transação. #folha-merge
+  async save(col, record, opts) {
     const ref = this.col(col); if (!ref) return;
     _dbAssertWrite(col);
-    if (col === 'payrolls') _assertPayrollId(record, 'DB.save');   // 🔒 #folha-fantasma-proibida
+    if (col === 'payrolls') {
+      _assertPayrollId(record, 'DB.save');   // 🔒 #folha-fantasma-proibida
+      return this._gravarFolha(record, opts);
+    }
     await ref.doc(record.id).set(record);
   },
 
   // Atualiza campos específicos de um documento (merge parcial)
-  async merge(col, id, data) {
+  async merge(col, id, data, opts) {
     const ref = this.col(col); if (!ref) return;
     _dbAssertWrite(col, data);   // `data` habilita a exceção de escala. #escala-sem-editar-cadastro
-    if (col === 'payrolls') _assertPayrollId({ ...data, id }, 'DB.merge');   // 🔒 #folha-fantasma-proibida
+    if (col === 'payrolls') {
+      _assertPayrollId({ ...data, id }, 'DB.merge');   // 🔒 #folha-fantasma-proibida
+      // Array de dias no merge do Firestore substitui o array INTEIRO → motor único. #folha-merge
+      if (data && Object.prototype.hasOwnProperty.call(data, 'pontoManualDias')) return this._gravarFolha({ ...data, id }, opts);
+    }
     await ref.doc(id).set(data, {merge: true});
+  },
+
+  // Gravação CONDICIONAL: relê o doc dentro de uma transação e deixa `fn(atual)` decidir
+  // o patch com o valor FRESCO (null = não grava). Para trocas de status que não podem
+  // atropelar o que outra pessoa fez no meio (ex.: "aceita por silêncio" por cima de uma
+  // assinatura que acabou de chegar). Devolve true se gravou. #folha-merge
+  async mergeCondicional(col, id, fn) {
+    const ref = this.col(col); if (!ref) return false;
+    _dbAssertWrite(col);
+    let gravou = false;
+    await this.fs.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const patch = fn(snap.exists ? snap.data() : null);
+      gravou = !!patch;
+      if (patch) tx.set(ref, patch, { merge: true });
+    });
+    return gravou;
+  },
+
+  // 🔒 MOTOR ÚNICO DA FOLHA (30/11/2026). Toda gravação de `payrolls` com dados do ponto
+  // mescla em 3 vias DENTRO de uma transação: base (o que este cliente tinha quando
+  // começou) × mine (o que quer gravar) × theirs (o banco agora). Só o que o cliente
+  // MUDOU é gravado; o resto fica como está no banco — inclusive batida do app,
+  // ajuste do supervisor e assinatura do colaborador que chegaram no meio do caminho.
+  // Horário trocado/apagado vai para `pontoHistorico`. Regras em folha-merge.js.
+  //   opts.base               → a cópia de onde o chamador partiu (padrão: a vista do listener)
+  //   opts.substituir         → grava mine inteiro (só restauração de backup)
+  //   opts.diasAutoritativos  → o chamador remove dias de propósito
+  // #folha-merge
+  async _gravarFolha(record, opts) {
+    opts = opts || {};
+    const ref = this.col('payrolls').doc(record.id);
+    const mine = _sanitizeForFirestore(record);
+    const base = opts.base ? JSON.parse(JSON.stringify(_sanitizeForFirestore(opts.base))) : _folhaVistaBase(record.id);
+    const meta = { por: (Auth.currentUser && Auth.currentUser.username) || '', origem: opts.origem || 'gestor',
+                   substituir: !!opts.substituir, diasAutoritativos: !!opts.diasAutoritativos };
+    let res = null;
+    await this.fs.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      res = FolhaMerge.mesclar(base, mine, snap.exists ? snap.data() : null, meta);
+      tx.set(ref, res.doc);
+    });
+    _folhaVistaGuardar(res.doc);
+    if (res.historico.length) console.info('[folha] horários substituídos (histórico):', record.id, res.historico);
+    return res;
   },
 
   // Salva num sub-path fixo (ex: 'configuracoes', 'empresa')
@@ -4965,7 +5018,7 @@ function importDatabase(event){
           await _comRestauracaoDeFolhas(async () => {
             const tasks=[
               ...backup.employees.map(r=>DB.save('employees',r)),
-              ...backup.payrolls.map(r=>DB.save('payrolls',r)),
+              ...backup.payrolls.map(r=>DB.save('payrolls',r,{substituir:true})),   // restauração = substitui. #folha-merge
               ...(backup.accessLog||[]).slice(0,200).map(r=>DB.save('accessLog',r))
             ];
             await Promise.all(tasks);
@@ -11417,7 +11470,7 @@ async function saveEmployee(){
         const _valorProp=_adDepois.modo==='valor'?_adDepois.valor:+(_salB*_adDepois.perc/100).toFixed(2);
         const _pfUpd={..._pf, adiantamentoModo:_adDepois.modo, adiantamentoPerc:_adDepois.perc, adiantamentoValor:(_pf.adiantamentoAtivo?_valorProp:0), updatedAt:new Date().toISOString()};
         try{
-          await DB.save('payrolls', _sanitizeForFirestore(_pfUpd));
+          await DB.save('payrolls', _sanitizeForFirestore(_pfUpd), {base:_pf});
           const _pix=State.payrolls.findIndex(p=>p.id===_pf.id); if(_pix>=0) State.payrolls[_pix]=_pfUpd;
         }catch(_e){ console.error('propaga adiant->folha', _e); }
       }
@@ -12913,7 +12966,7 @@ async function restaurarColabsApagados(){
     if(!confirm(`Backup de ${quando}.\n\nRESTAURAR ${faltando.length} colaborador(es) que sumiram (estão no backup e não existem hoje):\n\n${nomes}\n\n+ ${folhas.length} folha(s) deles. Só ADICIONA o que faltava — nada existente é alterado. Confirmar?`)) return;
     let okE=0, okF=0, err=0;
     for(const e of faltando){ try{ await DB.save('employees', _sanitizeForFirestore(e)); State.employees.push(e); okE++; }catch(ex){ console.error('restaurar emp',ex); err++; } }
-    for(const p of folhas){ try{ await DB.save('payrolls', _sanitizeForFirestore(p)); State.payrolls.push(p); okF++; }catch(ex){ console.error('restaurar folha',ex); err++; } }
+    for(const p of folhas){ try{ await DB.save('payrolls', _sanitizeForFirestore(p), {substituir:true}); State.payrolls.push(p); okF++; }catch(ex){ console.error('restaurar folha',ex); err++; } }
     Auth.log('EMPLOYEE_RESTORE', null, `Restaurados ${okE} colaborador(es) + ${okF} folha(s) do backup ${backup.exportedAt||''}`);
     toast(`${okE} colaborador(es) e ${okF} folha(s) restaurados.${err?` · ${err} erro(s)`:''}`, okE?'success':'error');
     if(typeof renderAdiantamentos==='function') renderAdiantamentos();
@@ -12928,6 +12981,7 @@ async function restaurarColabsApagados(){
 //    lançamento. Folha FECHADA duplicada com ponto é o único caso deixado p/ conferência
 //    manual. Mexe SÓ em folhas (payrolls), NUNCA no colaborador. #corrige-folha-dup
 async function corrigirFolhasDuplicadas(){
+  const _basesDup=new Map();   // #folha-merge
   if(!(getUserModules(Auth.currentUser).employees || Auth.currentUser?.role==='master')){
     toast('Você não tem permissão para isso.','error'); return;
   }
@@ -13004,8 +13058,10 @@ async function corrigirFolhasDuplicadas(){
     const j=juntarDias(principal, copias);
     const jc=juntarCampos(principal, copias);
     if(j.add || jc.n || principal.diasTrabalhados===undefined){
-      aMesclar.push({...principal, ...jc.campos, pontoManualDias:j.dias,
-        diasTrabalhados:j.dias.filter(d=>d.entrada&&d.saida).length, updatedAt:new Date().toISOString()});
+      const _novo={...principal, ...jc.campos, pontoManualDias:j.dias,
+        diasTrabalhados:j.dias.filter(d=>d.entrada&&d.saida).length, updatedAt:new Date().toISOString()};
+      _basesDup.set(_novo, principal);   // base do motor único = a cópia lida ANTES do confirm. #folha-merge
+      aMesclar.push(_novo);
     }
     corrigeTxt.push(`• ${nomeReg(principal)} — ${comp}: mantém a ${_rot(principal)} (${principal.id})`
       + ` com ${diasDe(principal)}${j.add?`+${j.add}`:''} dia(s)${jc.n?` e +${jc.n} campo(s) recuperado(s)`:''}`
@@ -13025,7 +13081,7 @@ async function corrigirFolhasDuplicadas(){
   if(!confirm(msg+'Confirmar a correção?')) return;
   let okM=0, okR=0, err=0;
   for(const p of aMesclar){
-    try{ await DB.save('payrolls', _sanitizeForFirestore(p)); const ix=(State.payrolls||[]).findIndex(x=>x.id===p.id); if(ix>=0) State.payrolls[ix]=p; okM++; }
+    try{ await DB.save('payrolls', _sanitizeForFirestore(p), {base:_basesDup.get(p)||null}); const ix=(State.payrolls||[]).findIndex(x=>x.id===p.id); if(ix>=0) State.payrolls[ix]=p; okM++; }
     catch(ex){ console.error('juntar folha dup',ex); err++; }
   }
   for(const p of aRemover){
@@ -17134,7 +17190,7 @@ async function savePayroll(){
   try {
     // Sanitiza o record inteiro contra `undefined` (Firestore rejeita)
     const cleanRecord = _sanitizeForFirestore(record);
-    await DB.save('payrolls', cleanRecord);
+    await DB.save('payrolls', cleanRecord, {base:existing});   // registro montado do zero: o que ele não lista NÃO some. #folha-merge
     // Atualiza o cache local NA HORA (o listener confirma depois) — assim telas que releem
     // ao voltar (ex.: Contabilidade) já refletem os valores aplicados e o nome sai do aviso
     // de "folhas sem valores". #contab-retorno-competencia
@@ -18239,7 +18295,7 @@ async function _fecharFolhasDemissao(emp, opts){
       let bonus=null; try{ if(!emp.isentoPonto) bonus=_apurarBonusFolha(p,emp,State.cct); }catch(_){}
       const record={...p, faltasInjustificadas:faltas, status:'fechada', fechadoEm:agora, updatedAt:agora };
       if(bonus) Object.assign(record, bonus);
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:p});
       const ix=(State.payrolls||[]).findIndex(r=>r.id===record.id);
       if(ix>=0) State.payrolls[ix]=record; else (State.payrolls=State.payrolls||[]).push(record);
       n++;
@@ -18336,10 +18392,18 @@ async function _aceitarPorSilencioJob(){
   });
   if(!candidatas.length) return;
   for(const p of candidatas){
-    const novo = { ...p.envioConferencia, status: 'aceita_por_silencio', silencioEm: agora.toISOString() };
     try{
-      await DB.merge('payrolls', p.id, { envioConferencia: novo });
-      p.envioConferencia = novo;
+      // Decide com o valor FRESCO: se o colaborador assinou/contestou depois que o State
+      // carregou, o status já mudou e o silêncio NÃO se aplica. #folha-merge
+      let novo = null;
+      await DB.mergeCondicional('payrolls', p.id, atual => {
+        const env = atual && atual.envioConferencia;
+        if(!env || (env.status !== 'pendente' && env.status !== 'visualizada') || !env.prazoExpiraEm
+           || new Date(env.prazoExpiraEm) > agora) return null;
+        novo = { ...env, status:'aceita_por_silencio', silencioEm: agora.toISOString() };
+        return { envioConferencia: novo };
+      });
+      if(novo) p.envioConferencia = novo;
     }catch(e){ console.error('silencio', p.id, e); }
   }
   if(candidatas.length){
@@ -18571,10 +18635,18 @@ async function _aceitarPorSilencioHoleriteJob(){
   });
   if(!candidatas.length) return;
   for(const p of candidatas){
-    const novo = { ...p.holeriteConferencia, status:'aceita_por_silencio', silencioEm: agora.toISOString() };
     try{
-      await DB.merge('payrolls', p.id, { holeriteConferencia: novo });
-      p.holeriteConferencia = novo;
+      // Decide com o valor FRESCO: se o colaborador assinou/contestou depois que o State
+      // carregou, o status já mudou e o silêncio NÃO se aplica. #folha-merge
+      let novo = null;
+      await DB.mergeCondicional('payrolls', p.id, atual => {
+        const env = atual && atual.holeriteConferencia;
+        if(!env || (env.status !== 'pendente' && env.status !== 'visualizada') || !env.prazoExpiraEm
+           || new Date(env.prazoExpiraEm) > agora) return null;
+        novo = { ...env, status:'aceita_por_silencio', silencioEm: agora.toISOString() };
+        return { holeriteConferencia: novo };
+      });
+      if(novo) p.holeriteConferencia = novo;
     }catch(e){ console.error('silencio holerite', p.id, e); }
   }
   Auth.log('HOLERITE_SILENCIO', null, `${candidatas.length} holerite(s) aceitos por silêncio`);
@@ -19198,7 +19270,7 @@ async function backfillFolhasPeriodo(){
     const record = reg ? {...reg, ...base}
       : { id:_payrollId(emp.id,mes,ano), employeeId:emp.id, mes, ano, createdAt:new Date().toISOString(), ...base };
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:reg||null});
       const ix=State.payrolls.findIndex(p=>p.id===record.id);
       if(ix>=0) State.payrolls[ix]=record; else State.payrolls.push(record);
       nFolhas++;
@@ -19255,7 +19327,7 @@ async function limparBackfillPeriodo(){
       horasExtrasTotal:(heMin>0?+(heMin/60).toFixed(2):0), updatedAt:new Date().toISOString() };
     const record={...p, ...base};
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:p, diasAutoritativos:true});
       const ix=State.payrolls.findIndex(r=>r.id===record.id);
       if(ix>=0) State.payrolls[ix]=record;
       nF++;
@@ -19311,7 +19383,7 @@ async function recalcularFaltasCompetencia(mesArg, anoArg){
     if(novasFaltas < antigas) nReduziu++;
     const record={...p, faltasInjustificadas:novasFaltas, updatedAt:new Date().toISOString()};
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:p});
       const ix=State.payrolls.findIndex(r=>r.id===record.id);
       if(ix>=0) State.payrolls[ix]=record;
       nAlteradas++;
@@ -19373,7 +19445,7 @@ async function sanearFolhasIsentos(mesArg, anoArg){
   for(const p of comRestricao){
     const record={...p,...patch};
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:p});
       const ix=State.payrolls.findIndex(r=>r.id===record.id);
       if(ix>=0) State.payrolls[ix]=record;
       n++;
@@ -19433,7 +19505,7 @@ async function reprojetarDiasMigrados(){
       horasExtrasTotal:(heMin>0?+(heMin/60).toFixed(2):0), updatedAt:new Date().toISOString() };
     const record={...p, ...base};
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:p, diasAutoritativos:true});
       const ix=State.payrolls.findIndex(r=>r.id===record.id);
       if(ix>=0) State.payrolls[ix]=record;
       nF++;
@@ -19538,7 +19610,7 @@ async function migrarParaCompetencia(){
     const record = reg ? {...reg, ...base}
       : { id:_payrollId(employeeId,mes,ano), employeeId, mes, ano, status:'aberta', createdAt:new Date().toISOString(), ...base };
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(record));
+      await DB.save('payrolls', _sanitizeForFirestore(record), {base:reg||null, diasAutoritativos:true});
       const ix=State.payrolls.findIndex(p=>p.id===record.id);
       if(ix>=0) State.payrolls[ix]=record; else State.payrolls.push(record);
       nFolhas++;
@@ -21784,7 +21856,7 @@ async function _autoDedupFolhas(){
     }));
     const merged={ ...principal, ...novos, pontoManualDias:[...porDia.values()].sort((a,b)=>(+a.dia)-(+b.dia)), updatedAt:new Date().toISOString() };
     try{
-      await DB.save('payrolls', _sanitizeForFirestore(merged));
+      await DB.save('payrolls', _sanitizeForFirestore(merged), {base:principal});
       const ix=(State.payrolls||[]).findIndex(x=>x.id===principal.id); if(ix>=0) State.payrolls[ix]=merged;
       for(const g of ghosts){
         await DB.remove('payrolls', g.id);
@@ -22040,7 +22112,7 @@ async function _recalcAdiantamento(empId, mes, ano){
   const novoValor=+(salBase*perc/100).toFixed(2);
   const updated={...p, adiantamentoValor:novoValor, updatedAt:new Date().toISOString()};
   try {
-    await DB.save('payrolls', updated);
+    await DB.save('payrolls', updated, {base:p});
     const ix=State.payrolls.findIndex(x=>x.id===p.id);
     if(ix>=0) State.payrolls[ix]=updated;
     toast(`${emp.nome}: adiantamento recalculado para ${fmtMoney(novoValor)}.`,'success');
@@ -22110,7 +22182,7 @@ async function confirmarPagoExterno(){
         updatedAt:new Date().toISOString()
       };
       try{
-        await DB.save('payrolls', updated);
+        await DB.save('payrolls', updated, {base:p});
         const ix=State.payrolls.findIndex(x=>x.id===p.id);
         if(ix>=0) State.payrolls[ix]=updated;
         Auth.log('ADIANT_PAGO_EXTERNO', null, `${emp?.nome||'—'} | ${String(mL).padStart(2,'0')}/${aL} | R$ ${_adiantValorDe(emp,p).toFixed(2)}${obs?' | '+obs:''}`);
@@ -22141,7 +22213,7 @@ async function confirmarPagoExterno(){
     updatedAt:new Date().toISOString()
   };
   try{
-    await DB.save('payrolls', updated);
+    await DB.save('payrolls', updated, {base:p});
     const ix=State.payrolls.findIndex(x=>x.id===p.id);
     if(ix>=0) State.payrolls[ix]=updated;
     Auth.log('ADIANT_PAGO_EXTERNO', null, `${emp?.nome||'—'} | ${String(mes).padStart(2,'0')}/${ano} | R$ ${(p.adiantamentoValor||0).toFixed(2)}${obs?' | '+obs:''}`);
@@ -22162,9 +22234,9 @@ async function desfazerPagoExterno(empId, mes, ano){
   const p=(State.payrolls||[]).find(pp=>pp.employeeId===empId && pp.mes==mes && pp.ano==ano);
   if(!p){ toast('Folha não encontrada.','error'); return; }
   const updated={...p, updatedAt:new Date().toISOString()};
-  delete updated.adiantamentoPagoExterno;
+  updated.adiantamentoPagoExterno = null;   // null explícito: o motor da folha não apaga campo por ausência. #folha-merge
   try{
-    await DB.save('payrolls', updated);
+    await DB.save('payrolls', updated, {base:p});
     const ix=State.payrolls.findIndex(x=>x.id===p.id);
     if(ix>=0) State.payrolls[ix]=updated;
     Auth.log('ADIANT_PAGO_EXTERNO_DESFEITO', null, `${emp?.nome||'—'} | ${String(mes).padStart(2,'0')}/${ano}`);
@@ -30165,7 +30237,7 @@ async function _autzRegistrarEResolver(p){
     if(!entry){ entry={ dia, diaSem:(p.diaSem!=null?p.diaSem:new Date(ano,mes-1,dia).getDay()), entrada:'',saida:'',intIni:'',intFim:'' }; dias.push(entry); }
     if(!entry[tp]){ entry[tp]=p.horarioReal; entry[tp+'_origem']='app'; entry[tp+'_foraHorario']=true; }   // não sobrescreve batida existente
     base.pontoManualDias=dias; base.updatedAt=new Date().toISOString();
-    await DB.save('payrolls', _sanitizeForFirestore(base));
+    await DB.save('payrolls', _sanitizeForFirestore(base), {base:pay||null});
     const ix=(State.payrolls||[]).findIndex(r=>r.id===base.id); if(ix>=0) State.payrolls[ix]=base; else (State.payrolls=State.payrolls||[]).push(base);
   }
   await DB.col('autorizacoesPonto').doc(p.id).update({ status:'cancelada', resolvidoBatidaAutomatica:true, resolvidoEm:new Date().toISOString() });
@@ -33242,7 +33314,7 @@ async function aprovarFeriadoBenef(empId, mes, ano, dia, aprovar){
   const want=(aprovar===true||aprovar==='true');
   const dias=reg.pontoManualDias.map(d=> d.dia===dia ? {...d, feriadoBenefOk:want} : d);
   try{
-    await DB.merge('payrolls', reg.id, { pontoManualDias:dias });
+    await DB.merge('payrolls', reg.id, { pontoManualDias:dias }, {base:reg});
     reg.pontoManualDias=dias;   // reflete no State p/ recalcular já
     toast(want?'Benefício do feriado APROVADO. Recalcule/salve a folha.':'Aprovação removida.','success');
     if(val('payroll-employee')===empId) recalculate();
@@ -34137,9 +34209,11 @@ function _sincronizarPontoManualComBanco(){
       if(inp.dataset.orig==null) return;               // grade sem foto (fluxo antigo): não arrisca
       if((inp.value||'')!==inp.dataset.orig) return;   // operador mexeu: vale o dele
       const fresh=d[k]||'';
-      if(!fresh || fresh===inp.value) return;
+      if(fresh===(inp.value||'')) return;
+      // Espelha o banco também quando ele ESVAZIOU o campo (ajuste de outra pessoa): senão
+      // o valor velho da tela voltava como se fosse decisão deste operador. #folha-merge
       inp.value=fresh; inp.dataset.orig=fresh;
-      inp.dataset.origem=d[k+'_origem']||(d[k+'_geo']?'app':'manual');
+      if(fresh) inp.dataset.origem=d[k+'_origem']||(d[k+'_geo']?'app':'manual'); else delete inp.dataset.origem;
       try{ _updatePontoOrigemMarker(inp); }catch(_){}
       n++;
     });
@@ -34925,6 +34999,7 @@ function _renderHEReviewRow(d, expected, detec){
   // Dados auxiliares (esperado + real) no dataset para o modo edição
   return `<div class="he-review-card" data-dia="${d.dia}" data-diasem="${d.diaSem}" data-tipo-saved="${status}"
        data-real-entrada="${d.entrada||''}" data-real-saida="${d.saida||''}" data-real-intini="${d.intIni||''}" data-real-intfim="${d.intFim||''}"
+       data-orig-entrada="${d.entrada||''}" data-orig-saida="${d.saida||''}" data-orig-intini="${d.intIni||''}" data-orig-intfim="${d.intFim||''}"
        data-exp-entrada="${expected.entrada||''}" data-exp-saida="${expected.saida||''}" data-exp-intini="${expected.intIni||''}" data-exp-intfim="${expected.intFim||''}"
        style="border:1.5px solid #E0E0E0;border-radius:8px;padding:10px 14px;margin-bottom:10px;background:#fff">
     <div class="he-review-display" style="display:flex;justify-content:space-between;align-items:start;gap:10px;flex-wrap:wrap">
@@ -35099,12 +35174,14 @@ async function saveHEReview(){
     };
     // Se foi editado inline, coleta os novos horários
     if(card.dataset.edited === '1'){
-      edicoes[dia] = {
-        entrada: card.dataset.realEntrada || '',
-        saida:   card.dataset.realSaida   || '',
-        intIni:  card.dataset.realIntini  || '',
-        intFim:  card.dataset.realIntfim  || ''
-      };
+      // Só o campo que o operador ALTEROU no card (real ≠ como o card abriu). Levar os 4
+      // apagava batida do app que chegou com o modal aberto. #folha-merge
+      const ed = {};
+      [['entrada','Entrada'],['saida','Saida'],['intIni','Intini'],['intFim','Intfim']].forEach(([k,K])=>{
+        const real = card.dataset['real'+K] || '', orig = card.dataset['orig'+K] || '';
+        if(real !== orig) ed[k] = real;
+      });
+      if(Object.keys(ed).length) edicoes[dia] = ed;
     }
   });
   // Decisões dos pedidos de refeição não rendida (cards roxos). #ref-nao-rendida-solicitada
@@ -35157,7 +35234,7 @@ async function saveHEReview(){
     if(ed){
       // Aplica edição inline + marca origem='manual' nos campos editados
       ['entrada','saida','intIni','intFim'].forEach(k => {
-        if(ed[k] !== d[k]){
+        if((k in ed) && ed[k] !== d[k]){
           out[k] = ed[k];
           out[k+'_origem'] = 'manual';
         }
@@ -35222,7 +35299,7 @@ async function saveHEReview(){
         ? +((_refMinRev/60)*(salBaseRev/220)*(1+_paramLegal('refNaoRendidaPerc')/100)).toFixed(2) : 0;   // hora CHEIA + acréscimo (art. 71 §4). #ref-hora-cheia
     }
     updated.updatedAt = new Date().toISOString();
-    await DB.save('payrolls', updated);
+    await DB.save('payrolls', updated, {base:payroll});
     // Atualiza State.payrolls em memória pra refletir mudança imediata
     const idx = State.payrolls.findIndex(p=>p.id===updated.id);
     if(idx >= 0) State.payrolls[idx] = updated;
@@ -39482,6 +39559,21 @@ function _dbAssertWrite(col, data){
 // Compatibilidade: folhas ANTIGAS com id genId continuam válidas e graváveis — são achadas
 // por employeeId+mes+ano. A trava só barra a CRIAÇÃO de id novo fora do padrão, e por isso
 // exige que o id de um doc não-`pay_` já exista no State (i.e. veio do banco, não do nada).
+// Vista das folhas: a última versão que ESTE cliente recebeu do banco, guardada como
+// texto (as cópias do State são mexidas no lugar por várias telas). É a base padrão
+// do motor único quando o chamador não informa a dele. #folha-merge
+const _folhaVista = new Map();   // id → { upd, json }
+function _folhaVistaGuardar(p){
+  if(!p || !p.id) return;
+  const cur = _folhaVista.get(p.id);
+  if(cur && p.updatedAt && cur.upd === p.updatedAt) return;
+  try{ _folhaVista.set(p.id, { upd: p.updatedAt || '', json: JSON.stringify(p) }); }catch(_){}
+}
+function _folhaVistaBase(id){
+  const v = _folhaVista.get(id);
+  try{ return v ? JSON.parse(v.json) : null; }catch(_){ return null; }
+}
+
 function _assertPayrollId(record, origem){
   if(!record || !record.id) throw new Error(`[folha] gravação sem id (${origem})`);
   const id = String(record.id);
@@ -39873,6 +39965,7 @@ async function _carregarDadosPosLogin(){
   });
   DB.listen('payrolls', data => {
     State.payrolls = data;
+    data.forEach(_folhaVistaGuardar);   // base do motor único. #folha-merge
     try{ if(_sincronizarPontoManualComBanco()>0 && typeof calcResumoManual==='function') calcResumoManual(); }catch(_){}   // #batida-tela-velha
     _resetPrimTrab12x36Cache();   // ponto mudou → recalcula a âncora 12x36 (1º dia batido)
     if(State.currentSection==='payroll') renderPayrollHistory(val('payroll-employee'));
@@ -40155,3 +40248,27 @@ async function init(){
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+// 📜 Histórico de alterações do ponto (pontoHistorico) da folha aberta no Ponto Manual.
+// Todo horário que tinha valor e foi trocado/apagado — pelo gestor (motor único) ou pelo
+// supervisor — fica aqui: de → para, quem, quando, por onde. Nada some em silêncio. #folha-merge
+function abrirHistoricoPonto(){
+  const empId=val('payroll-employee');
+  const mes=parseInt(val('payroll-mes')), ano=parseInt(val('payroll-ano'));
+  const p=(State.payrolls||[]).find(x=>x.employeeId===empId&&x.mes==mes&&x.ano==ano);
+  const corpo=document.getElementById('historico-ponto-corpo'); if(!corpo) return;
+  const hist=((p&&p.pontoHistorico)||[]).slice().reverse();
+  const NOME={entrada:'Entrada',intIni:'Início intervalo',intFim:'Fim intervalo',saida:'Saída'};
+  const ORIG={app:'app do colaborador',manual:'lançado à mão',supervisor:'supervisor',ia:'leitura por IA'};
+  corpo.innerHTML = hist.length
+    ? `<p style="font-size:13px;color:#555;margin-top:0">${hist.length} alteração(ões) nesta competência, da mais recente para a mais antiga.</p>
+       <div style="overflow-x:auto"><table class="table" style="min-width:620px"><thead><tr><th>Dia</th><th>Campo</th><th>Era</th><th>Ficou</th><th>Quem</th><th>Quando</th><th>Por onde</th></tr></thead><tbody>${
+         hist.map(h=>`<tr><td>${String(h.dia).padStart(2,'0')}</td><td>${NOME[h.campo]||esc(h.campo||'')}</td>
+           <td><strong>${esc(h.de||'—')}</strong>${h.origemAntes?`<div style="font-size:11px;color:#888">${esc(ORIG[h.origemAntes]||h.origemAntes)}</div>`:''}</td>
+           <td>${h.para?esc(h.para):'<span style="color:#c0392b">apagado</span>'}</td>
+           <td>${esc(h.por||'—')}</td><td>${h.em?esc(new Date(h.em).toLocaleString('pt-BR')):'—'}</td>
+           <td>${esc(h.origem||'')}${h.motivo?`<div style="font-size:11px;color:#888">${esc(h.motivo)}</div>`:''}</td></tr>`).join('')
+       }</tbody></table></div>`
+    : '<p style="color:#555">Nenhum horário de ponto foi trocado ou apagado nesta competência desde 30/11/2026.</p>';
+  document.getElementById('modal-historico-ponto').classList.remove('hidden');
+}

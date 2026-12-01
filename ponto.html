@@ -581,7 +581,7 @@ try{ window.__APP_BOOTED = true; }catch(_){}
 // ─── VERSÃO DO APP DO COLABORADOR ─────────────────────────────────────────────
 // Bumpe SEMPRE em conjunto com o CACHE do ponto-sw.js e o ?v= do firebase-config.
 // Formato: AA.MM.DD + letra (a, b, c...) — alinhado com o nome do cache.
-const PONTO_VERSION = '26.11.30a';
+const PONTO_VERSION = '26.11.30b';
 // Exibe a versão no rodapé (script roda após o DOM, então o elemento já existe)
 (function _setVersionTag(){
   const t = document.getElementById('app-version-tag');
@@ -657,7 +657,7 @@ if ('serviceWorker' in navigator) {
   // significa que uma versão NOVA acabou de assumir → mostra o banner.
   const _swInicial = !!navigator.serviceWorker.controller;
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('ponto-sw.js?v=58').then(reg => {
+    navigator.serviceWorker.register('ponto-sw.js?v=59').then(reg => {
       // Re-checa por nova versão quando o app volta pra frente
       // e periodicamente (a cada 30 min) enquanto fica aberto.
       const checar = () => { try{ reg.update(); }catch(_){} };
@@ -1378,6 +1378,32 @@ function renderRefExtra(){
   wrap.innerHTML = `<button onclick="solicitarRefExtra()" style="background:none;border:1px solid #cbd5e1;color:#475569;padding:7px 16px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer">🍽 Trabalhei sem intervalo hoje</button>
     <div style="font-size:11px;color:#94a3b8;margin-top:5px;line-height:1.4">Use se HOJE você trabalhou sem fazer o intervalo de refeição.</div>`;
 }
+// 🔒 DIA GRAVADO EM TRANSAÇÃO (30/11/2026). Antes o app gravava o array INTEIRO do mês a
+// partir da cópia da sessão: ajuste do supervisor e batida de outro aparelho feitos no
+// meio voltavam ao valor antigo. Agora relê a folha DENTRO da transação e `mutarDia`
+// mexe só no dia de hoje; se alguém gravar no meio, o Firestore refaz. Só ONLINE —
+// offline não há transação, e a batida segue o caminho da fila do aparelho. #folha-merge
+async function _txDiaFolha(comp, dia, diaSem, mutarDia){
+  const docId = (currentPayroll && currentPayroll.id) || _payrollIdDet(currentEmp.id, comp.mes, comp.ano);
+  const ref = dbCol('payrolls').doc(docId);
+  const res = await _fs.runTransaction(async tx => {
+    const s = await tx.get(ref);
+    const f = s.exists ? s.data() : null;
+    const dias = (f && Array.isArray(f.pontoManualDias) ? f.pontoManualDias : []).map(d => (d && typeof d === 'object') ? { ...d } : d);
+    let d = dias.find(x => x && x.dia === dia);
+    if(!d){ d = { dia, diaSem, entrada:'', saida:'', intIni:'', intFim:'' }; dias.push(d); }
+    const r = mutarDia(d);
+    if(r && r.abortar) return { abortar: r.abortar, folha: f ? { id: docId, ...f } : null };
+    const agora = new Date().toISOString();
+    const doc = { id:docId, employeeId:currentEmp.id, mes:comp.mes, ano:comp.ano, pontoManualDias:dias,
+                  updatedAt:agora, createdAt:(f && f.createdAt) || agora };
+    tx.set(ref, doc, { merge:true });
+    return { folha: { ...(f || {}), ...doc } };
+  });
+  if(res.folha) currentPayroll = { ...(currentPayroll || {}), ...res.folha };
+  return res;
+}
+
 async function solicitarRefExtra(){
   if(!currentEmp){ toast('Recarregue o app e tente de novo.','error'); return; }
   const j = _diaJornada();
@@ -1391,8 +1417,17 @@ async function solicitarRefExtra(){
   const id = currentPayroll?.id || _payrollIdDet(currentEmp.id, _cmp.mes, _cmp.ano);   // id determinístico — sem folha duplicada. #anti-dup-folha
   const record = { id, employeeId:currentEmp.id, mes:_cmp.mes, ano:_cmp.ano, pontoManualDias:dias, updatedAt:new Date().toISOString(), createdAt:currentPayroll?.createdAt || new Date().toISOString() };
   try{
-    await dbCol('payrolls').doc(id).set(record, { merge:true });
-    currentPayroll = { ...(currentPayroll || {}), ...record };
+    if(navigator.onLine){
+      const _ref = day.refExtra;
+      const r = await _txDiaFolha(_cmp, j.dia, new Date(j.ano,j.mes-1,j.dia).getDay(), d => {
+        if(d.refExtra && d.refExtra.status === 'aprovado') return { abortar: 'aprovado' };
+        d.refExtra = _ref;
+      });
+      if(r.abortar){ toast('Já aprovado pelo supervisor.','success'); renderRefExtra(); renderBotao(); return; }
+    } else {
+      await dbCol('payrolls').doc(id).set(record, { merge:true });
+      currentPayroll = { ...(currentPayroll || {}), ...record };
+    }
     toast('✅ Registrado: você trabalhou sem intervalo hoje.','success');
     renderRefExtra(); renderBotao();   // pula o intervalo → próximo botão vira Saída. #batida-automatica
   }catch(e){ console.error(e); toast('Erro ao enviar. Tente de novo.','error'); }
@@ -1409,8 +1444,16 @@ async function cancelarRefExtra(){
   const _cmp = _competenciaDe(j.dia, j.mes, j.ano);   // competência, não mês de calendário. #refextra-competencia
   const record = { id, employeeId:currentEmp.id, mes:_cmp.mes, ano:_cmp.ano, pontoManualDias:dias, updatedAt:new Date().toISOString() };
   try{
-    await dbCol('payrolls').doc(id).set(record, { merge:true });
-    currentPayroll = { ...(currentPayroll || {}), ...record };
+    if(navigator.onLine){
+      const r = await _txDiaFolha(_cmp, j.dia, new Date(j.ano,j.mes-1,j.dia).getDay(), d => {
+        if(!d.refExtra || d.refExtra.status !== 'pendente') return { abortar: 'decidido' };
+        delete d.refExtra;
+      });
+      if(r.abortar){ toast('O supervisor já decidiu este pedido — não dá pra desfazer agora.','error'); renderRefExtra(); renderBotao(); return; }
+    } else {
+      await dbCol('payrolls').doc(id).set(record, { merge:true });
+      currentPayroll = { ...(currentPayroll || {}), ...record };
+    }
     toast('Pedido cancelado.','');
     renderRefExtra(); renderBotao();   // volta a exigir o intervalo. #batida-automatica
   }catch(e){ console.error(e); toast('Erro ao cancelar.','error'); }
@@ -2213,12 +2256,12 @@ async function baterPonto() {
     // JÁ preenchido não se apaga em silêncio: o registro anterior é prova trabalhista.
     // O fluxo equivalente do gestor já tinha a trava (`if(!entry[tp])` em app.js); aqui
     // faltava. Correção legítima → o supervisor ajusta o dia no painel dele. #slot-errado-stale
-    if (dayEntry[prox]) {
+    const _avisoOcupado = (h) => {
       btn.disabled = false;
       renderHoje(); renderBotao();
-      toast(`⚠ ${_nomesPonto[prox] || prox} já registrada às ${dayEntry[prox]}. Nada foi alterado — fale com seu supervisor se estiver errado.`, 'warning');
-      return;
-    }
+      toast(`⚠ ${_nomesPonto[prox] || prox} já registrada às ${h}. Nada foi alterado — fale com seu supervisor se estiver errado.`, 'warning');
+    };
+    if (dayEntry[prox]) { _avisoOcupado(dayEntry[prox]); return; }
     dayEntry[prox] = hora;
     // Marca origem da batida (app vs manual pelo operador no gestor)
     dayEntry[prox + '_origem'] = 'app';
@@ -2247,15 +2290,23 @@ async function baterPonto() {
     // batida só se falhar de verdade). OFFLINE → NÃO esperamos (senão o botão ficava
     // preso em "Salvando..."): a batida já está no aparelho e sincroniza sozinha
     // quando a internet voltar.
-    const _gravacao = dbCol('payrolls').doc(id).set(record, { merge: true });
     const _online = navigator.onLine;
     if (_online) {
-      await _gravacao;                 // online: confirma no servidor
+      // ONLINE: transação sobre a folha RELIDA — grava só este campo deste dia e, se o
+      // campo já tiver horário no banco agora, não grava (batida nunca sobrescreve). #folha-merge
+      const _marca = { [prox]: hora, [prox + '_origem']: 'app' };
+      if (geo) _marca[prox + '_geo'] = geo;
+      const r = await _txDiaFolha({ mes, ano }, dia, dsem, d => {
+        if (d[prox]) return { abortar: d[prox] };
+        Object.assign(d, _marca);
+      });
+      if (r.abortar) { _avisoOcupado(r.abortar); return; }
     } else {
+      const _gravacao = dbCol('payrolls').doc(id).set(record, { merge: true });
       _gravacao.catch(() => {});       // offline: já gravou local; evita "unhandled rejection"
+      // Atualiza cache local mesclando com o que já tínhamos (preserva campos do gestor em memória)
+      currentPayroll = { ...(currentPayroll || {}), ...record };
     }
-    // Atualiza cache local mesclando com o que já tínhamos (preserva campos do gestor em memória)
-    currentPayroll = { ...(currentPayroll || {}), ...record };
 
     const nomes = { entrada:'Entrada', intIni:'Início do intervalo', intFim:'Fim do intervalo', saida:'Saída' };
     const geoMsg = geo ? ` · 📍 ${geo.acc}m de precisão` : ' · 📍 sem localização';
@@ -2865,9 +2916,18 @@ async function abrirConferenciaFolha(payrollId){
   // Marca como "visualizada" se ainda era "pendente"
   if(p.envioConferencia?.status === 'pendente'){
     try{
-      const novo = { ...p.envioConferencia, status:'visualizada', visualizadoEm:new Date().toISOString() };
-      await dbCol('payrolls').doc(p.id).set({ envioConferencia: novo }, { merge:true });
-      p.envioConferencia = novo;
+      // Decide com o valor FRESCO (transação): se já foi assinada/contestada/aceita em outro
+      // aparelho, NÃO rebaixa para "visualizada". #folha-merge
+      const ref = dbCol('payrolls').doc(p.id);
+      let novo = null;
+      await _fs.runTransaction(async tx => {
+        const s = await tx.get(ref);
+        const env = s.exists ? (s.data() || {}).envioConferencia : null;
+        if(!env || env.status !== 'pendente') { if(env) novo = env; return; }
+        novo = { ...env, status:'visualizada', visualizadoEm:new Date().toISOString() };
+        tx.set(ref, { envioConferencia: novo }, { merge:true });
+      });
+      if(novo) p.envioConferencia = novo;
     }catch(e){ console.error('marcar vista:', e); }
   }
   _renderConferenciaFolha(p);
@@ -3012,9 +3072,18 @@ async function abrirConferenciaHolerite(payrollId){
   _confMode = 'holerite';
   if(p.holeriteConferencia?.status === 'pendente'){
     try{
-      const novo = { ...p.holeriteConferencia, status:'visualizada', visualizadoEm:new Date().toISOString() };
-      await dbCol('payrolls').doc(p.id).set({ holeriteConferencia: novo }, { merge:true });
-      p.holeriteConferencia = novo;
+      // Decide com o valor FRESCO (transação): se já foi assinada/contestada/aceita em outro
+      // aparelho, NÃO rebaixa para "visualizada". #folha-merge
+      const ref = dbCol('payrolls').doc(p.id);
+      let novo = null;
+      await _fs.runTransaction(async tx => {
+        const s = await tx.get(ref);
+        const env = s.exists ? (s.data() || {}).holeriteConferencia : null;
+        if(!env || env.status !== 'pendente') { if(env) novo = env; return; }
+        novo = { ...env, status:'visualizada', visualizadoEm:new Date().toISOString() };
+        tx.set(ref, { holeriteConferencia: novo }, { merge:true });
+      });
+      if(novo) p.holeriteConferencia = novo;
     }catch(e){ console.error('marcar visto holerite:', e); }
   }
   document.getElementById('conferencia-holerite-conteudo').innerHTML = p.holeriteConferencia?.reciboHtml || '<p style="color:#999;text-align:center;padding:20px">Holerite indisponível.</p>';

@@ -957,6 +957,28 @@ function _cardPedido(p){
 // ─── AÇÕES ─────────────────────────────────────────────────────────────────
 // Grava a batida aprovada na FOLHA do colaborador (competência/dia do pedido).
 // É aqui que a batida finalmente ENTRA na folha — só após a aprovação. #ponto-provisorio
+// 🔒 FOLHA GRAVADA EM TRANSAÇÃO (30/11/2026). Antes: lia a folha, montava o array e
+// gravava o array INTEIRO — o que chegasse no meio (batida do app, gestor) sumia.
+// Agora `mutar(dias, folha)` roda sobre a folha RELIDA dentro da transação e mexe só no
+// dia/campo que é dele; se alguém gravar no meio, o Firestore refaz. Horário que tinha
+// valor e foi trocado entra em `pontoHistorico` (mesmo histórico do gestor). #folha-merge
+async function _txFolhaDias(docId, empId, mes, ano, mutar){
+  const ref = dbCol('payrolls').doc(docId);
+  return _fs.runTransaction(async tx => {
+    const s = await tx.get(ref);
+    const f = s.exists ? s.data() : null;
+    const dias = (f && Array.isArray(f.pontoManualDias) ? f.pontoManualDias : []).map(d => (d && typeof d === 'object') ? { ...d } : d);
+    const hist = [];
+    const ret = await mutar(dias, f, hist);
+    const agora = new Date().toISOString();
+    const doc = { id:docId, employeeId:empId, mes, ano, pontoManualDias:dias, updatedAt:agora,
+                  createdAt: (f && f.createdAt) || agora };
+    if(hist.length) doc.pontoHistorico = ((f && f.pontoHistorico) || []).concat(hist).slice(-1500);
+    tx.set(ref, doc, { merge:true });
+    return ret;
+  });
+}
+
 async function _gravarBatidaNaFolha(p, horarioEfetivo){
   const empId = p.employeeId, mes = p.mesComp, ano = p.anoComp, dia = p.diaBatida, tp = p.tipoBatida;
   if(!empId || !mes || !ano || !dia || !tp)
@@ -973,6 +995,8 @@ async function _gravarBatidaNaFolha(p, horarioEfetivo){
   // _pickPayrollDoc. O fluxo equivalente do gestor (app.js _autzRegistrarEResolver) já
   // usava _payrollId; a correção nunca tinha sido portada pra cá. #folha-id-deterministico
   else { docId = _payrollIdDet(empId, mes, ano); dias=[]; createdAt=new Date().toISOString(); }
+  _assertFolhaIdSup(docId, empId, mes, ano, _veioDoBanco);   // 🔒 #folha-fantasma-proibida
+  await _txFolhaDias(docId, empId, mes, ano, (dias) => {
   let entry = dias.find(d => d.dia === dia);
   if(!entry){ entry = { dia, diaSem: (p.diaSem!=null?p.diaSem:new Date(ano,mes-1,dia).getDay()), entrada:'', saida:'', intIni:'', intFim:'' }; dias.push(entry); }
   // 🔒 APROVAR NÃO APAGA BATIDA. O campo já preenchido significa que o dia andou depois
@@ -999,11 +1023,7 @@ async function _gravarBatidaNaFolha(p, horarioEfetivo){
       aprovadoPor: currentUser.username || '', aprovadoEm: new Date().toISOString(),
       recusadoPor:null, recusadoEm:null };
   }
-  _assertFolhaIdSup(docId, empId, mes, ano, _veioDoBanco);   // 🔒 #folha-fantasma-proibida
-  await dbCol('payrolls').doc(docId).set({
-    id:docId, employeeId:empId, mes, ano, pontoManualDias:dias,
-    updatedAt:new Date().toISOString(), createdAt
-  }, { merge:true });
+  });
   delete _diasCache[_diaKey(empId, mes, ano)];   // a folha mudou → o bloco do dia recarrega. #autz-dia-inteiro
 }
 
@@ -1276,6 +1296,10 @@ async function _gravarDiaNaFolha(vals, motivo){
     docId = _payrollIdDet(empId, mes, ano); dias = []; createdAt = new Date().toISOString();
   }
   const r = _compRealSup(mes, ano, dia);
+  _assertFolhaIdSup(docId, empId, mes, ano, veioDoBanco);   // 🔒 #folha-fantasma-proibida
+  const mudou = await _txFolhaDias(docId, empId, mes, ano, (dias, fresca, hist) => {
+  if(fresca && fresca.status === 'fechada')
+    throw new Error('A folha desta competência está FECHADA. Peça ao gestor para reabrir.');
   let entry = dias.find(d => d.dia === dia);
   if(!entry){
     entry = { dia, diaSem: new Date(r.ano, r.mes-1, r.dia).getDay(), entrada:'', saida:'', intIni:'', intFim:'' };
@@ -1287,8 +1311,14 @@ async function _gravarDiaNaFolha(vals, motivo){
   TIPOS_BATIDA.forEach(t => {
     const velho = entry[t] || '', novo = vals[t] || '';
     de[t] = velho; para[t] = novo;
+    // 🔒 Só o campo que o supervisor MUDOU no modal (≠ do que o modal abriu mostrando).
+    // Campo intocado fica como está no banco AGORA — a batida que chegou com o modal
+    // aberto não é apagada por um "—" velho da tela. #folha-merge
+    if(novo === (c.salvos[t] || '')) { para[t] = velho; return; }
     if(velho === novo) return;
     mudou++;
+    if(velho) hist.push({ dia, campo:t, de:velho, para:novo, origemAntes: entry[t+'_origem'] || '',
+                          em: agora, por: currentUser.username || '', origem:'supervisor', motivo: motivo || '' });
     entry[t] = novo;
     if(novo) entry[t+'_origem'] = 'supervisor';
     else delete entry[t+'_origem'];
@@ -1320,11 +1350,8 @@ async function _gravarDiaNaFolha(vals, motivo){
     entry.heReview = { status:'aprovado', perc:50, observacao:'HE aprovada via ajuste do dia (supervisor)',
       aprovadoPor: currentUser.username || '', aprovadoEm: agora, recusadoPor:null, recusadoEm:null };
   }
-  _assertFolhaIdSup(docId, empId, mes, ano, veioDoBanco);   // 🔒 #folha-fantasma-proibida
-  await dbCol('payrolls').doc(docId).set({
-    id:docId, employeeId:empId, mes, ano, pontoManualDias:dias,
-    updatedAt: agora, createdAt
-  }, { merge:true });
+  return mudou;
+  });
   delete _diasCache[_diaKey(empId, mes, ano)];   // o bloco do dia nos cards recarrega
   return mudou;
 }
@@ -1489,7 +1516,7 @@ setInterval(() => {
 if('serviceWorker' in navigator){
   const _swInicial = !!navigator.serviceWorker.controller;
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('supervisor-sw.js?v=11').then(reg => {
+    navigator.serviceWorker.register('supervisor-sw.js?v=12').then(reg => {
       const checar = () => { try{ reg.update(); }catch(_){} };
       document.addEventListener('visibilitychange', () => {
         if(document.visibilityState === 'visible') checar();

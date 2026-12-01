@@ -11,6 +11,7 @@ const globals = require('globals');
 const externos = {
   firebase: 'readonly',           // firebase-*-compat.js (CDN)
   FIREBASE_CONFIG: 'readonly',    // firebase-config.js
+  FolhaMerge: 'readonly',         // folha-merge.js — motor único da folha (folha-merge)
   JSZip: 'readonly',              // jszip (CDN)
   pdfjsLib: 'readonly',           // pdf.js (CDN)
   html2canvas: 'readonly',        // html2canvas (CDN) — recibo em PNG/PDF

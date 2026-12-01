@@ -6385,6 +6385,20 @@
 </div>
 
 <!-- ===== MODAL: PONTO MANUAL ===== -->
+<!-- ===== MODAL: HISTÓRICO DE ALTERAÇÕES DO PONTO (#folha-merge) ===== -->
+<div class="modal-overlay hidden" id="modal-historico-ponto" onclick="closeModal('modal-historico-ponto', event)">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-header">
+      <h3>📜 Histórico de alterações do ponto</h3>
+      <button class="modal-close" onclick="closeModal('modal-historico-ponto')" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body" id="historico-ponto-corpo"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-historico-ponto')">Fechar</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="modal-ponto-manual" onclick="closeModal('modal-ponto-manual', event)">
   <div class="modal-dialog modal-lg">
     <div class="modal-header">
@@ -6440,6 +6454,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-ponto-manual')">Fechar</button>
+      <button class="btn btn-outline" onclick="abrirHistoricoPonto()" title="Todo horário de ponto que foi trocado ou apagado: de → para, quem, quando e por onde">📜 Histórico de alterações</button>
       <button class="btn btn-outline" id="btn-salvar-rascunho-ponto" onclick="savePontoManualRascunho()" style="color:var(--warning);border-color:var(--warning)">
         <i class="fa-solid fa-floppy-disk"></i> Salvar Rascunho
       </button>
@@ -8529,6 +8544,7 @@
 })();
 </script>
 
-  <script src="app.js?v=20261130b-batida-tela-velha"></script>
+  <script src="folha-merge.js?v=20261130c"></script>
+  <script src="app.js?v=20261130c-folha-motor-unico"></script>
 </body>
 </html>

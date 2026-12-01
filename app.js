@@ -4182,6 +4182,14 @@ async function gerarProntuario(empId, btn){
   // Só busca o assíncrono (disciplina/comunicações) se alguma dessas seções foi marcada.
   const extra=(sel.disciplina||sel.comunicacoes) ? await _prontuarioFetchAsync(empId) : { disciplina:[], comunicacoes:[] };
   const S=_colabSecoesHtml(emp, extra);
+  // Documentos do upload manual (Storage) entram no PDF 10 junto com os do app. #prontuario-docs-storage
+  delete _prontuarioStorageCache[empId];   // lista fresca a cada geração
+  const stDocs=await _prontuarioStorageDocs(empId);
+  if(sel.documentos && stDocs.length){
+    S.documentos=(S.documentos||'')+`<h2>Documentos enviados pelo gestor (aba Documentos — upload manual)</h2><table><thead><tr><th>Enviado em</th><th>Documento</th><th>Arquivo</th></tr></thead><tbody>
+      ${stDocs.map(d=>`<tr><td style="white-space:nowrap">${d.data?formatDateBr(String(d.data).slice(0,10)):'—'}</td><td>${_relEsc(d.tipo)}</td><td style="font-size:9px">${_relEsc(d.nomeArq)}</td></tr>`).join('')}
+      </tbody></table><p class="muted" style="font-size:10px">Os arquivos originais (escaneados/assinados) seguem no ZIP do prontuário, pasta Anexos_do_colaborador.</p>`;
+  }
   const subInfo=`${emp.nome}${emp.registro?` · Matrícula ${String(emp.registro).padStart(4,'0')}`:''} · para processos e auditorias`;
   const vazio=msg=>`<div class="dossie"><h2>Sem registros</h2><p class="muted">${msg}</p></div>`;
   _prontuarioDocs={};
@@ -4316,6 +4324,37 @@ async function _htmlParaPdfBlob(htmlFull, onProg){
 // Junta TODO arquivo ligado ao colaborador (qualquer coleção, qualquer campo de URL) para o
 // ZIP do prontuário: documentos, atestados, atrasos, disciplina/suspensões (saidas),
 // comunicações (anexo + recibos de envio/recebimento) e a foto. Dedup por URL. #anexos-todos
+// 📎 Documentos do "UPLOAD MANUAL (GESTOR)" da aba Documentos da ficha. Eles vivem SÓ no
+// Storage (employees/{empId}/<timestamp>_<tipo>.<ext>) — não têm registro no Firestore —,
+// por isso o prontuário (que lê só o State) não os enxergava: advertências, suspensões e
+// termos escaneados ficavam FORA do PDF 10 e do ZIP (caso Isabelle, 30/11/2026). Agora a
+// lista vem direto do Storage, igual à aba Documentos. #prontuario-docs-storage
+const _prontuarioStorageCache = {};
+async function _prontuarioStorageDocs(empId){
+  if(!empId) return [];
+  if(_prontuarioStorageCache[empId]) return _prontuarioStorageCache[empId];
+  try{
+    DB.initStorage();
+    if(!DB.storage) return [];
+    const res=await DB.storageRef(`employees/${empId}`).listAll();
+    const itens=await Promise.all(res.items.map(async item=>{
+      try{
+        const [url, meta]=await Promise.all([item.getDownloadURL(), item.getMetadata().catch(()=>({}))]);
+        const partes=item.name.split('_');
+        const tipo=(partes.length>1?partes.slice(1).join('_'):item.name).replace(/\.[^.]+$/,'');
+        const ts=Number(partes[0]);
+        const data=meta.timeCreated || (ts>1e11?new Date(ts).toISOString():'');
+        return { nomeArq:item.name, tipo, url, data, contentType:meta.contentType||'' };
+      }catch(e){ console.warn('prontuario storage item', item.name, e); return null; }
+    }));
+    const out=itens.filter(Boolean).sort((a,b)=>String(a.data).localeCompare(String(b.data)));
+    _prontuarioStorageCache[empId]=out;
+    return out;
+  }catch(e){ console.warn('prontuario storage list', e); return []; }
+}
+// Pasta do anexo no ZIP: ato disciplinar escaneado vai p/ "Disciplina"; o resto, "Documentos".
+function _prontuarioPastaDoc(tipo){ return /advert|suspens|disciplin|justa causa/i.test(tipo||'') ? 'Disciplina' : 'Documentos'; }
+
 function _coletarAnexosColaborador(emp, _safe){
   if(!emp) return [];
   const CAMPOS=[
@@ -4398,6 +4437,13 @@ async function _prontuarioBaixarZip(empId, btn){
   let anexN=0;
   if(incAnexos && emp){
     const anexos=_coletarAnexosColaborador(emp, _safe);
+    // + upload manual do gestor (Storage) — advertências, suspensões, termos, RG, contrato… #prontuario-docs-storage
+    _prog('Listando os documentos da ficha… aguarde');
+    const _jaTem=new Set(anexos.map(a=>a.url));
+    (await _prontuarioStorageDocs(emp.id)).forEach(d=>{
+      if(_jaTem.has(d.url)) return; _jaTem.add(d.url);
+      anexos.push({ url:d.url, pasta:_prontuarioPastaDoc(d.tipo), nome:d.tipo, nomeArq:d.nomeArq });
+    });
     if(anexos.length){
       _prog(`Anexando ${anexos.length} arquivo(s) do cadastro… aguarde`);
       const usadosA={}; const falhouA=[];

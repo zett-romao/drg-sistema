@@ -3700,7 +3700,7 @@ function renderRelatorios(){
         </div>
         <div class="form-row" style="align-items:flex-end;flex-wrap:wrap;gap:10px">
           <div class="form-group" style="min-width:260px"><label>Colaborador</label><select id="rel-dossie-emp">${_relEmpOptions('',false)}</select></div>
-          <button class="btn btn-primary" style="background:#5C6BC0;border-color:#5C6BC0" onclick="gerarDossieColaborador()"><i class="fa-solid fa-file-arrow-down"></i> Gerar dossiê (PDF)</button>
+          <button class="btn btn-primary" style="background:#5C6BC0;border-color:#5C6BC0" onclick="gerarDossieColaborador(null, this)"><i class="fa-solid fa-file-arrow-down"></i> Gerar dossiê (PDF)</button>
           <button class="btn btn-primary" style="background:#3949AB;border-color:#3949AB" onclick="abrirModalProntuario(val('rel-dossie-emp'))" title="Prontuário completo: escolha o que baixar (dossiê + todas as folhas de ponto + todos os holerites) — para processos e auditorias"><i class="fa-solid fa-folder-tree"></i> Prontuário completo (escolher o que baixar)</button>
         </div>
       </div>
@@ -3740,21 +3740,54 @@ function _relCabecalhoEmpresa(titulo, sub){
       <div style="font-size:14px;color:#111;margin-top:2px">${_relEsc(titulo)}</div>
       ${sub?`<div style="font-size:11px;color:#666">${_relEsc(sub)}</div>`:''}</div></div>`;
 }
-function _relImprimir(titulo, bodyHtml){
+// Barra de impressão das janelas de relatório (não sai no papel): imprimir de novo /
+// salvar em PDF, e a dica de onde escolher impressora ou PDF. Imprime só depois que as
+// imagens (logo) carregam — antes o logo saía em branco. #impressao-revisada
+const _REL_BARRA_IMPRESSAO = `<div class="no-print" style="position:sticky;top:0;z-index:5;background:#1a3a6b;color:#fff;padding:10px 14px;margin:-18px -18px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px">
+  <button onclick="window.print()" style="background:#fff;color:#1a3a6b;border:none;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer;min-height:40px">🖨️ Imprimir / Salvar em PDF</button>
+  <span style="flex:1;min-width:220px">Na janela de impressão, em <strong>Destino</strong>, escolha a <strong>impressora</strong> ou <strong>“Salvar como PDF”</strong>.</span>
+  <button onclick="window.close()" style="background:transparent;color:#fff;border:1px solid #fff;border-radius:8px;padding:9px 14px;cursor:pointer;min-height:40px" title="Fechar">✕ Fechar</button></div>`;
+const _REL_AUTO_PRINT = '<scr'+'ipt>window.onload=function(){var im=[].slice.call(document.images);Promise.all(im.map(function(i){return i.complete?1:new Promise(function(r){i.onload=i.onerror=r;});})).then(function(){setTimeout(function(){window.print();},300);});};<\/scr'+'ipt>';
+// CSS de impressão comum: A4 com margem, cores de fundo IMPRESSAS (cabeçalho de tabela
+// era texto branco sobre azul — sem isto o navegador não imprime o fundo e o título da
+// coluna sumia), linha de tabela não parte entre páginas, cabeçalho repete. #impressao-revisada
+const _REL_CSS_PRINT = `*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  @page{size:A4;margin:10mm}
+  thead{display:table-header-group} tr,img{page-break-inside:avoid;break-inside:avoid}
+  h1,h2,h3{page-break-after:avoid;break-after:avoid}
+  @media print{.no-print{display:none!important}}`;
+
+function _relImprimir(titulo, bodyHtml, winPre){
   const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${_relEsc(titulo)}</title>
   <style>body{font-family:Arial,sans-serif;padding:18px;color:#212529;font-size:12px}
+  ${_REL_CSS_PRINT}
   h2{color:#1a3a6b;font-size:13px;border-bottom:1px solid #cbd5e1;padding-bottom:3px;margin:16px 0 6px}
   table{width:100%;border-collapse:collapse;font-size:11px;margin-bottom:6px}
   th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top}
   th{background:#1a3a6b;color:#fff}tr:nth-child(even) td{background:#f6f8fb}
   .tot td{font-weight:800;background:#eef2ff}.muted{color:#64748b}.r{text-align:right}
-  @media print{body{padding:6px}}</style></head><body>${bodyHtml}
+  @media print{body{padding:0}}</style></head><body>${_REL_BARRA_IMPRESSAO}${bodyHtml}
   <p style="margin-top:16px;font-size:10px;color:#888">Documento gerado pelo DRG-Kronos em ${new Date().toLocaleString('pt-BR')} por ${_relEsc((Auth.currentUser&&Auth.currentUser.username)||'—')}.</p>
   </body></html>`;
-  const win=window.open('','_blank','width=980,height=800');
-  if(!win){ toast('Permita pop-ups para gerar o relatório.','error'); return; }
-  win.document.write(html+'<scr'+'ipt>window.onload=function(){window.print();}<\/scr'+'ipt>');
+  const win=(winPre && !winPre.closed) ? winPre : window.open('','_blank','width=980,height=800');
+  if(!win){ toast('O navegador bloqueou a janela de impressão. Permita pop-ups para este site e tente de novo.','error'); return false; }
+  win.document.open();
+  win.document.write(html+_REL_AUTO_PRINT);
   win.document.close();
+  try{ win.focus(); }catch(_){}
+  return true;
+}
+// Abre a janela de impressão JÁ NO CLIQUE (o navegador só deixa abrir janela logo após o
+// gesto do usuário) com "⏳ Montando… aguarde"; o conteúdo entra quando ficar pronto.
+// Era o que bloqueava o dossiê: a janela abria DEPOIS de buscar disciplina/comunicações
+// no banco, e o Chrome barrava como pop-up. #impressao-revisada
+function _relJanelaAguarde(titulo){
+  const win=window.open('','_blank','width=980,height=800');
+  if(!win) return null;
+  win.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${_relEsc(titulo)}</title></head>
+    <body style="font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;height:90vh;color:#1a3a6b;font-size:18px">⏳ Montando ${_relEsc(titulo)}… aguarde</body></html>`);
+  win.document.close();
+  return win;
 }
 
 function gerarRelatorioPagamentos(){
@@ -3854,10 +3887,10 @@ function _relTipoAvulsoLabel(o){
   return 'Horário diferente';
 }
 // Atalho a partir do cadastro do colaborador (modal-employee): usa o emp-id em foco.
-function _dossieDoCadastro(){
+function _dossieDoCadastro(btn){
   const id=val('emp-id');
   if(!id){ toast('Salve o colaborador primeiro para gerar o dossiê.','warning'); return; }
-  gerarDossieColaborador(id);
+  gerarDossieColaborador(id, btn);
 }
 // Busca ASSÍNCRONA das fontes que não vivem no State global (ficam no Firestore por
 // colaborador): atos disciplinares e comunicações/avisos. Usada pelo dossiê e pelo
@@ -3999,20 +4032,26 @@ function _colabSecoesHtml(emp, extra){
   return S;
 }
 
-async function gerarDossieColaborador(empIdArg){
+async function gerarDossieColaborador(empIdArg, btn){
   const empId=empIdArg||val('rel-dossie-emp');
   if(!empId){ toast('Selecione um colaborador.','warning'); return; }
   const emp=(State.employees||[]).find(e=>e.id===empId);
   if(!emp){ toast('Colaborador não encontrado.','error'); return; }
-  toast('Montando dossiê — buscando disciplina e comunicações...','info');
-  const extra=await _prontuarioFetchAsync(empId);
+  // Janela aberta JÁ no clique (antes da busca) — senão o Chrome bloqueia. #impressao-revisada
+  const win=_relJanelaAguarde('Dossiê — '+emp.nome);
+  if(!win){ toast('O navegador bloqueou a janela do dossiê. Permita pop-ups para este site e clique de novo.','error'); return; }
+  const _rot=btn?btn.innerHTML:'';
+  if(btn){ btn.disabled=true; btn.innerHTML='⏳ Montando dossiê… aguarde'; }
+  let extra;
+  try{ extra=await _prontuarioFetchAsync(empId); }
+  finally{ if(btn){ btn.disabled=false; btn.innerHTML=_rot; } }
   const S=_colabSecoesHtml(emp, extra);
   const ordem=['ficha','lotacao','escalas','avulsos','ferias','atestados','epis','disciplina','comunicacoes','documentos','pagamentos','rescisao','auditoria'];
   const corpo=ordem.map(k=>S[k]||'').join('');
   const bodyHtml=_relCabecalhoEmpresa('Dossiê do Colaborador', `${emp.nome}${emp.registro?` · Matrícula ${String(emp.registro).padStart(4,'0')}`:''}`)+
     corpo+
     `<p style="margin-top:14px;font-size:10px;color:#666">Documentos com assinatura eletrônica (termos, férias, holerites, EPIs, atos disciplinares) possuem hash SHA-256 e carimbo do tempo em blockchain (OpenTimestamps), verificáveis no próprio sistema.</p>`;
-  _relImprimir('Dossiê — '+emp.nome, bodyHtml);
+  if(_relImprimir('Dossiê — '+emp.nome, bodyHtml, win)) toast('✓ Dossiê aberto — escolha a impressora ou "Salvar como PDF".','success');
   try{ Auth.log('REL_DOSSIE', Auth.currentUser?.username, emp.nome); }catch(_){}
 }
 
@@ -4091,7 +4130,7 @@ function abrirModalProntuario(empId){
     </div>
     <div style="padding:14px 20px;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;gap:8px">
       <button class="btn btn-outline" onclick="document.getElementById('modal-prontuario').remove()">Cancelar</button>
-      <button class="btn btn-primary" style="background:#5C6BC0;border-color:#5C6BC0" onclick="gerarProntuario('${id}')"><i class="fa-solid fa-file-arrow-down"></i> Gerar PDFs por assunto</button>
+      <button class="btn btn-primary" style="background:#5C6BC0;border-color:#5C6BC0" onclick="gerarProntuario('${id}', this)"><i class="fa-solid fa-file-arrow-down"></i> Gerar PDFs por assunto</button>
     </div>
   </div>`;
   document.body.appendChild(ov);
@@ -4109,12 +4148,13 @@ let _prontuarioDocs = {};
 // holerites) → conteúdo já auto-estilizado, só precisa da regra de quebra de página.
 function _prontuarioWrapDoc(emp, s, inner, subInfo){
   const arquivo=`Prontuário — ${emp.nome} — ${s.lbl}`;
-  const auto=`<script>window.onload=function(){ setTimeout(function(){ window.print(); }, 350); }<\/script>`;
+  const auto=_REL_AUTO_PRINT;   // imprime depois que o logo carrega. #impressao-revisada
   if(s.grupo==='docs'){
     return { titulo:s.lbl, arquivo, html:`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${_relEsc(arquivo)}</title>
-      <style>body{font-family:Arial,sans-serif;color:#212529;font-size:12px}
-      @media print{ @page{size:A4;margin:8mm} div[style*="page-break-after"]{page-break-after:always} }</style></head>
-      <body>${inner}${auto}</body></html>` };
+      <style>body{font-family:Arial,sans-serif;color:#212529;font-size:12px;padding:18px}
+      ${_REL_CSS_PRINT}
+      @media print{ body{padding:0} @page{size:A4;margin:8mm} div[style*="page-break-after"]{page-break-after:always} }</style></head>
+      <body>${_REL_BARRA_IMPRESSAO}${inner}${auto}</body></html>` };
   }
   const hashNote=`<p style="margin-top:12px;font-size:10px;color:#666">Documentos com assinatura eletrônica (termos, férias, holerites, EPIs, atos disciplinares) possuem hash SHA-256 e carimbo do tempo em blockchain (OpenTimestamps), verificáveis no próprio sistema.</p>`;
   const body=`<div class="dossie">`+_relCabecalhoEmpresa('Prontuário — '+s.lbl, subInfo)+inner+hashNote+`</div>`;
@@ -4127,17 +4167,18 @@ function _prontuarioWrapDoc(emp, s, inner, subInfo){
     .dossie th{background:#1a3a6b;color:#fff}
     .dossie tr:nth-child(even) td{background:#f6f8fb}
     .dossie .muted{color:#64748b}.dossie .r{text-align:right}
+    ${_REL_CSS_PRINT}
     @media print{ @page{size:A4;margin:8mm} div[style*="page-break-after"]{page-break-after:always} }</style></head>
-    <body>${body}${auto}</body></html>` };
+    <body style="padding:18px">${_REL_BARRA_IMPRESSAO}${body}${auto}</body></html>` };
 }
 
 // Gera UM PDF por assunto marcado e mostra a lista de documentos prontos (1 botão cada).
-async function gerarProntuario(empId){
+async function gerarProntuario(empId, btn){
   const emp=(State.employees||[]).find(e=>e.id===empId);
   if(!emp){ toast('Colaborador não encontrado.','error'); return; }
   const sel={}; PRONTUARIO_SECOES.forEach(s=>{ const el=document.getElementById('pront-chk-'+s.key); sel[s.key]=el?el.checked:false; });
   if(!Object.values(sel).some(Boolean)){ toast('Marque ao menos uma seção.','warning'); return; }
-  toast('Montando prontuário — aguarde...','info');
+  if(btn){ btn.disabled=true; btn.innerHTML='⏳ Montando… aguarde'; }   // a tela troca sozinha quando fica pronto
   // Só busca o assíncrono (disciplina/comunicações) se alguma dessas seções foi marcada.
   const extra=(sel.disciplina||sel.comunicacoes) ? await _prontuarioFetchAsync(empId) : { disciplina:[], comunicacoes:[] };
   const S=_colabSecoesHtml(emp, extra);
@@ -4187,8 +4228,9 @@ function _prontuarioMostrarResultado(emp, feitos){
           <input type="checkbox" id="pront-inc-anexos" checked style="width:16px;height:16px;cursor:pointer"> <span><i class="fa-solid fa-paperclip"></i> Incluir <strong>todos os arquivos anexados</strong> do cadastro (documentos, atestados, disciplina, comunicações, foto)</span>
         </label>
       </div>
-      <button class="btn btn-primary" style="background:#3949AB;border-color:#3949AB;font-size:12.5px;white-space:nowrap" onclick="_prontuarioBaixarZip('${emp.id}')"><i class="fa-solid fa-file-zipper"></i> Baixar selecionados (ZIP)</button>
+      <button class="btn btn-primary" style="background:#3949AB;border-color:#3949AB;font-size:12.5px;white-space:nowrap" onclick="_prontuarioBaixarZip('${emp.id}', this)" title="Abre a janela para você escolher a pasta e o nome do arquivo"><i class="fa-solid fa-file-zipper"></i> Salvar selecionados (ZIP)…</button>
     </div>
+    <div id="pront-zip-msg" style="display:none;margin:0 20px" role="status"></div>
     <div style="padding:12px 20px;overflow-y:auto">
       ${linhas}
       <p style="font-size:11px;color:#94a3b8;margin-top:8px"><i class="fa-solid fa-circle-info"></i> No ZIP cada assunto vai como um <strong>PDF separado</strong> (nunca tudo num PDF só). Ou clique num item para abrir e salvar avulso.</p>
@@ -4205,24 +4247,69 @@ function _prontuarioToggleTodos(on){ _prontuarioChecks().forEach(c=>{ c.checked=
 function _prontuarioSyncTodos(){ const all=_prontuarioChecks(), m=document.getElementById('pront-chk-all'); if(m) m.checked=all.length>0 && all.every(c=>c.checked); }
 // Rasteriza um documento HTML (dossiê/folha) num PDF A4 multipágina → Blob. Reusa o
 // pipeline html2canvas+jsPDF já usado nos recibos; tira o <script> de auto-print. #prontuario-zip
-async function _htmlParaPdfBlob(htmlFull){
+async function _htmlParaPdfBlob(htmlFull, onProg){
+  // 🔧 30/11/2026 (dono: "prontuário não salva em canto algum"). Antes: o documento INTEIRO
+  // virava UMA imagem e era fatiado em A4 — (1) passava do limite de tamanho de imagem
+  // do navegador em contrato longo (~16 mil px de altura) e o PDF falhava; (2) o corte
+  // caía no meio de uma linha da folha; (3) a tela congelava sem retorno. Agora: cada
+  // BLOCO (competência da folha, holerite, seção) começa numa página nova, é desenhado
+  // sozinho, e o corte de página procura a última linha inteira que cabe. #prontuario-pdf
   const jsPDFctor=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
   if(!jsPDFctor) throw new Error('jsPDF não carregado');
   if(typeof html2canvas==='undefined') throw new Error('html2canvas não carregado');
   const html=String(htmlFull||'').replace(/<script[\s\S]*?<\/script>/gi,'');   // sem auto-print
+  const W=820, MM=8;
   const holder=document.createElement('div');
-  holder.style.cssText='position:fixed;left:-99999px;top:0;width:820px;background:#fff;font-family:Arial,sans-serif;color:#212529;font-size:12px;z-index:-1';
+  holder.style.cssText='position:fixed;left:-99999px;top:0;width:'+W+'px;background:#fff;font-family:Arial,sans-serif;color:#212529;font-size:12px;z-index:-1';
   holder.innerHTML=html;
+  holder.querySelectorAll('.no-print').forEach(e=>e.remove());   // barra "Imprimir" não vai pro PDF
   document.body.appendChild(holder);
   try{
-    const canvas=await html2canvas(holder,{scale:2,backgroundColor:'#ffffff',useCORS:true,windowWidth:820});
+    const nodes=[...holder.children].filter(c=>!/^(META|TITLE|STYLE|SCRIPT|LINK)$/.test(c.tagName));
+    const blocos=[]; let cur=[];
+    const fecha=()=>{ if(cur.length){ blocos.push(cur); cur=[]; } };
+    nodes.forEach(n=>{
+      const st=n.getAttribute('style')||'';
+      const vazio=!n.textContent.trim() && !n.querySelector('img,table,canvas,svg');
+      if(/page-break-before\s*:\s*always/i.test(st)){ fecha(); if(vazio) return; }
+      cur.push(n);
+      if(/page-break-after\s*:\s*always/i.test(st)) fecha();
+    });
+    fecha();
+    if(!blocos.length) blocos.push(nodes);   // documento sem marcação de página: um bloco só
+    const disp=new Map(nodes.map(n=>[n, n.style.display]));
     const pdf=new jsPDFctor('p','mm','a4');
     const pw=pdf.internal.pageSize.getWidth(), ph=pdf.internal.pageSize.getHeight();
-    const imgW=pw, imgH=canvas.height*imgW/canvas.width;
-    const imgData=canvas.toDataURL('image/jpeg',0.92);
-    let heightLeft=imgH, position=0;
-    pdf.addImage(imgData,'JPEG',0,position,imgW,imgH); heightLeft-=ph;
-    while(heightLeft>0.5){ position-=ph; pdf.addPage(); pdf.addImage(imgData,'JPEG',0,position,imgW,imgH); heightLeft-=ph; }
+    const cw=pw-2*MM, ch=ph-2*MM, pagePx=W*ch/cw;
+    let primeira=true;
+    for(let bi=0; bi<blocos.length; bi++){
+      if(onProg) try{ onProg(bi+1, blocos.length); }catch(_){}
+      await new Promise(r=>setTimeout(r,0));   // deixa a tela respirar entre blocos
+      if(blocos.length>1) nodes.forEach(n=>{ n.style.display = blocos[bi].includes(n) ? disp.get(n) : 'none'; });
+      const top=holder.getBoundingClientRect().top;
+      const H=Math.max(1, holder.scrollHeight);
+      // Linhas onde dá para cortar sem partir conteúdo (fim de linha de tabela, parágrafo…)
+      const cortes=[...holder.querySelectorAll('tr,h1,h2,h3,h4,p,li,table,.recibo')]
+        .filter(el=>el.offsetParent!==null).map(el=>el.getBoundingClientRect().bottom-top)
+        .filter(y=>y>0 && y<H).sort((a,b)=>a-b);
+      const SCALE=Math.max(0.6, Math.min(2, 30000/H));   // nunca passa do limite de imagem do navegador
+      // ignoreElements: o html2canvas copia a PÁGINA INTEIRA do Kronos a cada desenho —
+      // pular tudo que não é o documento derrubou de ~22 s para ~1–5 s por PDF.
+      const canvas=await html2canvas(holder,{scale:SCALE,backgroundColor:'#ffffff',useCORS:true,windowWidth:W,
+        ignoreElements: el => el.parentNode===document.body && el!==holder});
+      let y=0;
+      while(y < H-1){
+        let fim=Math.min(H, y+pagePx);
+        if(fim<H){ const ok=cortes.filter(c=>c>y+pagePx*0.5 && c<=fim); if(ok.length) fim=ok[ok.length-1]; }
+        const seg=document.createElement('canvas');
+        seg.width=canvas.width; seg.height=Math.max(1, Math.ceil((fim-y)*SCALE));
+        seg.getContext('2d').drawImage(canvas, 0, Math.floor(y*SCALE), canvas.width, seg.height, 0, 0, canvas.width, seg.height);
+        if(!primeira) pdf.addPage();
+        primeira=false;
+        pdf.addImage(seg.toDataURL('image/jpeg',0.9),'JPEG',MM,MM,cw,(fim-y)*cw/W);
+        y=fim;
+      }
+    }
     return pdf.output('blob');
   } finally { holder.remove(); }
 }
@@ -4265,7 +4352,7 @@ function _coletarAnexosColaborador(emp, _safe){
   return out;
 }
 // Gera os PDFs marcados (um por assunto) e baixa tudo num ZIP — nunca num PDF só. #prontuario-zip
-async function _prontuarioBaixarZip(empId){
+async function _prontuarioBaixarZip(empId, btn){
   if(typeof JSZip==='undefined'){ toast('JSZip não carregado. Verifique a conexão.','error'); return; }
   const emp=(State.employees||[]).find(e=>e.id===empId);
   const keys=_prontuarioChecks().filter(c=>c.checked).map(c=>c.getAttribute('data-key')).filter(k=>_prontuarioDocs[k]);
@@ -4274,14 +4361,33 @@ async function _prontuarioBaixarZip(empId){
   // Deburr (á→a, ç→c, ê→e, õ→o) ANTES de tirar o resto — senão "bancária" vira "bancria",
   // "Férias" vira "Frias", "competências" vira "competncias". #prontuario-zip
   const _safe=s=>(s||'').toString().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-zA-Z0-9 _-]/g,'').trim().replace(/\s+/g,'_');
+  // 📁 ONDE SALVAR (dono 30/11/2026: "deve abrir a tela para escolher onde quer salvar").
+  // A janela "Salvar como" TEM de abrir já no clique (o navegador só permite logo após o
+  // gesto do usuário) — por isso vem ANTES de gerar. Navegador sem esse recurso (celular,
+  // Firefox): baixa na pasta Downloads e a tela DIZ onde foi. #prontuario-salvar
+  const nomeZip=(_safe(`Prontuario_${emp?emp.nome:'colaborador'}`)||'Prontuario')+'.zip';
+  let destino=null;
+  if(window.showSaveFilePicker){
+    try{
+      destino=await window.showSaveFilePicker({ suggestedName:nomeZip,
+        types:[{ description:'Arquivo ZIP', accept:{ 'application/zip':['.zip'] } }] });
+    }catch(e){
+      if(e && e.name==='AbortError'){ toast('Cancelado — nada foi salvo.','info'); return; }
+      console.warn('salvar como', e); destino=null;   // bloqueado → cai no download normal
+    }
+  }
+  const _rotulo=btn?btn.innerHTML:'';
+  const _prog=t=>{ if(btn) btn.innerHTML='⏳ '+t; };
+  if(btn) btn.disabled=true;
+  try{
   const lblDe=k=>{ const s=(PRONTUARIO_SECOES||[]).find(x=>x.key===k); return s?s.lbl:k; };
   const zip=new JSZip(), usados={};
   let i=0;
   for(const k of keys){
     i++;
-    toast(`Gerando PDF ${i}/${keys.length}… aguarde`,'info');
+    _prog(`Gerando PDF ${i}/${keys.length}… aguarde`);
     try{
-      const blob=await _htmlParaPdfBlob(_prontuarioDocs[k].html);
+      const blob=await _htmlParaPdfBlob(_prontuarioDocs[k].html, (b,t)=>{ if(t>1) _prog(`Gerando PDF ${i}/${keys.length} (parte ${b}/${t})… aguarde`); });
       let base=String(i).padStart(2,'0')+'_'+(_safe(lblDe(k))||'documento');
       let fname=base+'.pdf', n=2; while(usados[fname]){ fname=base+'_'+n+'.pdf'; n++; } usados[fname]=1;
       zip.file(fname, blob);
@@ -4293,7 +4399,7 @@ async function _prontuarioBaixarZip(empId){
   if(incAnexos && emp){
     const anexos=_coletarAnexosColaborador(emp, _safe);
     if(anexos.length){
-      toast(`Anexando ${anexos.length} arquivo(s) do cadastro…`,'info');
+      _prog(`Anexando ${anexos.length} arquivo(s) do cadastro… aguarde`);
       const usadosA={}; const falhouA=[];
       await Promise.all(anexos.map(async a=>{
         try{
@@ -4325,14 +4431,33 @@ async function _prontuarioBaixarZip(empId){
   }
   const n=Object.keys(usados).length;
   if(!n && !anexN){ toast('Nada para baixar — nenhum PDF gerado e nenhum anexo encontrado.','error'); return; }
-  try{
-    const content=await zip.generateAsync({type:'blob'});
-    const nomeZip=(_safe(`Prontuario_${emp?emp.nome:'colaborador'}`)||'Prontuario');
-    const link=document.createElement('a'); link.href=URL.createObjectURL(content); link.download=nomeZip+'.zip';
-    document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(link.href);
-    toast(`ZIP gerado: ${n} PDF(s)${anexN?` + ${anexN} anexo(s)`:''}.`,'success');
-    try{ Auth.log('REL_PRONTUARIO', Auth.currentUser?.username, `${emp?emp.nome:''} · ZIP ${n} PDF + ${anexN} anexo(s)`); }catch(_){}
-  }catch(e){ console.error('zip prontuario', e); toast('Erro ao gerar o ZIP.','error'); }
+  _prog('Compactando o ZIP… aguarde');
+  const content=await zip.generateAsync({type:'blob'});
+  let ondeFoi;
+  if(destino){
+    _prog('Salvando… aguarde');
+    const w=await destino.createWritable(); await w.write(content); await w.close();
+    ondeFoi=`salvo como "${destino.name}" na pasta que você escolheu`;
+  } else {
+    const link=document.createElement('a'); link.href=URL.createObjectURL(content); link.download=nomeZip;
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+    setTimeout(()=>URL.revokeObjectURL(link.href), 4000);
+    ondeFoi=`baixado como "${nomeZip}" na pasta Downloads do navegador`;
+  }
+  const msg=`✓ Prontuário ${ondeFoi}: ${n} PDF(s)${anexN?` + ${anexN} anexo(s)`:''}.`;
+  toast(msg,'success');
+  const aviso=document.getElementById('pront-zip-msg');
+  if(aviso){ aviso.style.display=''; aviso.style.cssText='margin-top:8px;padding:9px 12px;border-radius:8px;background:#E8F5E9;color:#1B5E20;font-size:13px;font-weight:600'; aviso.textContent=msg; }
+  try{ Auth.log('REL_PRONTUARIO', Auth.currentUser?.username, `${emp?emp.nome:''} · ZIP ${n} PDF + ${anexN} anexo(s)`); }catch(_){}
+  }catch(e){
+    console.error('zip prontuario', e);
+    const m='❌ Não consegui gerar/salvar o prontuário: '+((e&&e.message)||e);
+    toast(m,'error');
+    const aviso=document.getElementById('pront-zip-msg');
+    if(aviso){ aviso.style.cssText='margin-top:8px;padding:9px 12px;border-radius:8px;background:#FFEBEE;color:#B71C1C;font-size:13px;font-weight:600'; aviso.textContent=m; }
+  }finally{
+    if(btn){ btn.disabled=false; btn.innerHTML=_rotulo; }
+  }
 }
 
 // Abre (numa aba nova) o PDF de um assunto já gerado. Disparado por clique = pop-up liberado.

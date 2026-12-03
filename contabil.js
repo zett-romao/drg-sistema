@@ -216,7 +216,10 @@
       <h4 class="kc-sub">⚖️ Contabilidade</h4>
       ${pend}
       <div class="form-group"><label>Quem faz a contabilidade</label><select id="kc-modo" onchange="KCont.modoMudou()">${modos}</select></div>
-      <p class="kc-ajuda">O Kronos faz tudo sozinho. O contador só é exigido nos atos que a lei reserva a ele (escrituração, balanço/DRE e, conforme o regime, ECD, ECF e DECORE). O responsável técnico pode ser o próprio contador externo.</p>
+      <label class="kc-check"><input type="checkbox" id="kc-anjo" ${e.investidorAnjo ? 'checked' : ''}> Simples com aporte de investidor-anjo (passa a ter ECD)</label>
+      <label class="kc-check"><input type="checkbox" id="kc-lcaixa" ${e.livroCaixa ? 'checked' : ''}> Lucro Presumido que optou pelo livro caixa (fica sem ECD)</label>
+      <label class="kc-check"><input type="checkbox" id="kc-obrecd" ${e.obrigadaEcd ? 'checked' : ''}> Imune/isenta obrigada à ECD</label>
+      <p class="kc-ajuda">O Kronos faz tudo sozinho. O contador só é exigido nos atos que a lei reserva a ele: escrituração e balanço/DRE (CC arts. 1.182 e 1.184), ECD e ECF conforme o regime (IN RFB 2.003 e 2.004/2021) e a DECORE (Res. CFC 1.777/2025). O MEI é dispensado. O responsável técnico pode ser o próprio contador externo.</p>
       <div class="form-row">
         <div class="form-group"><label>Responsável técnico (contador)</label><input id="kc-rt-nome" value="${esc(rt.nome || '')}" placeholder="nome"></div>
         <div class="form-group"><label>CRC</label><input id="kc-rt-crc" value="${esc(rt.crc || '')}" placeholder="1SP123456/O-5"></div>
@@ -256,6 +259,7 @@
       inscricaoEstadual: g('kc-ie'), inscricaoMunicipal: g('kc-im'), cnaePrincipal: g('kc-cnae'), uf: g('kc-uf'), municipio: g('kc-mun'), endereco: g('kc-end'), bairro: g('kc-bairro'), cep: g('kc-cep'),
       codMunicipioIbge: g('kc-ibge'), email: g('kc-email'), telefone: g('kc-tel'), responsavel: g('kc-resp'), observacoes: g('kc-obs'),
       modoContabil: g('kc-modo') || 'interna',
+      investidorAnjo: !!(document.getElementById('kc-anjo') || {}).checked, livroCaixa: !!(document.getElementById('kc-lcaixa') || {}).checked, obrigadaEcd: !!(document.getElementById('kc-obrecd') || {}).checked,
       responsavelTecnico: { nome: g('kc-rt-nome'), crc: g('kc-rt-crc'), cpf: g('kc-rt-cpf'), email: g('kc-rt-email'),
         temCertificado: !!(document.getElementById('kc-rt-cert') || {}).checked, externo: !!(document.getElementById('kc-rt-ext') || {}).checked },
       contadorExterno: { escritorio: g('kc-ce-nome'), email: g('kc-ce-email'), telefone: g('kc-ce-tel') } };

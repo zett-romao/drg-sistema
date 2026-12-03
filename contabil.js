@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = '';   // ⏸ preencher quando a hospedagem for decidida (ex.: https://contabil.drsystems.dev.br)
-  const VERSAO_TELA = '0.2.0';
+  const VERSAO_TELA = '0.3.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -30,6 +30,7 @@
     catch (e) { throw new Error('Sem conexão com o servidor do Kronos Contábil (' + e.message + ').'); }
     let j = null; try { j = await r.json(); } catch (_) {}
     if (!r.ok) throw new Error((j && j.erro) || ('Erro ' + r.status + ' no servidor do Kronos Contábil.'));
+    if (j && typeof j.mensagem === 'string') j.mensagem = j.mensagem.replace(/^✓\s*/, '');   // o drgMsg já põe o ✓
     return j || {};
   }
 
@@ -46,7 +47,7 @@
     const sec = document.createElement('section');
     sec.id = 'section-kcontabil'; sec.className = 'section';
     sec.innerHTML = `
-      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · fase 0 (base) · tela ${VERSAO_TELA}</p></div></div>
+      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários e financeiro (F1a) · tela ${VERSAO_TELA}</p></div></div>
       <div class="kc-abas" id="kc-abas"></div>
       <div id="kc-corpo"></div>
       <div class="modal-overlay hidden" id="kc-modal" onclick="if(event.target===this)KCont.fechar()">
@@ -61,7 +62,7 @@
     st.textContent = `
       .kc-abas{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0 0 14px}
       .kc-abas .btn{width:100%;min-height:40px}
-      .kc-acoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:14px}
+      .kc-acoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:14px}
       .kc-acoes .btn{width:100%;min-height:40px}
       .kc-linha-btns{display:flex;gap:6px;flex-wrap:wrap}
       .kc-badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:#E8EEF8;color:#1a3a6b}
@@ -73,6 +74,13 @@
       .kc-aviso{background:#FFF8E1;color:#7A4F00;border-left:4px solid #F9A825;padding:8px 10px;border-radius:6px;margin:0 0 8px;font-size:13px;font-weight:600}
       .kc-check{display:flex;gap:8px;align-items:center;font-weight:400;margin:4px 0}
       .kc-pend{color:#B26A00;font-weight:600;font-size:12px}
+      .kc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+      .kc-kpi{padding:14px;display:flex;flex-direction:column;gap:4px;margin:0}
+      .kc-kpi b{font-size:20px}
+      .kc-kpi small{color:var(--text-muted)}
+      .kc-filtros{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:end;margin-bottom:10px}
+      .kc-filtros label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+      .kc-filtros input,.kc-filtros select,.kc-filtros .btn{min-height:40px}
       .kc-areas{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
       .kc-emps{max-height:220px;overflow:auto;border:1px solid var(--border,#ddd);border-radius:8px;padding:8px}
       .kc-emps label{display:flex;gap:8px;align-items:center;padding:4px 0;font-weight:400}
@@ -90,18 +98,23 @@
     K.checadoPara = chave;
     const li = document.getElementById('nav-kcontabil-li');
     if (!api() || !li) { if (li) li.style.display = 'none'; return; }
-    try { K.eu = await req('GET', '/eu'); li.style.display = ''; }
+    try { K.eu = await req('GET', '/eu'); li.style.display = (K.eu.responsavel || K.eu.acesso) ? '' : 'none'; }   // 🔒 /eu responde a todo logado; o item só aparece para quem TEM acesso (achado no teste de tela)
     catch (_) { K.eu = null; li.style.display = 'none'; }   // sem acesso = o item não aparece (o motivo aparece se abrir direto)
   }
 
   /* ── telas ── */
   function abas() {
     const lst = [['empresas', 'fa-building', 'Empresas']];
+    const ar = (K.eu && K.eu.acesso && K.eu.acesso.areas) || {};
+    if (ar.honorarios) lst.push(['honorarios', 'fa-file-invoice-dollar', 'Honorários']);
+    if (ar.financeiro) lst.push(['financeiro', 'fa-sack-dollar', 'Financeiro']);
     if (K.eu && K.eu.responsavel) lst.push(['acessos', 'fa-user-lock', 'Acessos'], ['auditoria', 'fa-link', 'Auditoria']);
     document.getElementById('kc-abas').innerHTML = lst.map(([k, i, t]) =>
       `<button type="button" class="btn ${K.aba === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.aba('${k}')"><i class="fa-solid ${i}"></i> ${t}</button>`).join('');
   }
   function corpo(html) { document.getElementById('kc-corpo').innerHTML = html; }
+  /* 🔒 resposta que chega DEPOIS de a pessoa trocar de aba não pinta por cima da aba nova (achado no teste de tela) */
+  const naAba = (a) => K.aba === a && !!document.getElementById('kc-corpo');
   const erroCard = (m) => `<div class="card" style="padding:18px;border-left:4px solid #C62828"><b style="color:#C62828">⚠ ${esc(m)}</b></div>`;
 
   async function abrir() {
@@ -110,16 +123,22 @@
     if (window.scrollTo) window.scrollTo(0, 0);
     corpo('<div class="kc-vazio">⏳ Carregando… aguarde</div>');
     try { K.eu = await req('GET', '/eu'); } catch (e) { abas(); return corpo(erroCard(e.message)); }
-    if (!K.eu.responsavel && K.aba !== 'empresas') K.aba = 'empresas';
+    const ar = (K.eu.acesso && K.eu.acesso.areas) || {};
+    if ((K.aba === 'acessos' || K.aba === 'auditoria') && !K.eu.responsavel) K.aba = 'empresas';
+    if ((K.aba === 'honorarios' && !ar.honorarios) || (K.aba === 'financeiro' && !ar.financeiro)) K.aba = 'empresas';
     abas();
     if (K.aba === 'empresas') return telaEmpresas();
+    if (K.aba === 'honorarios') return telaHonorarios();
+    if (K.aba === 'financeiro') return telaFinanceiro();
     if (K.aba === 'acessos') return telaAcessos();
     return telaAuditoria();
   }
 
   async function telaEmpresas() {
+    if (!naAba('empresas')) return;
     try { K.empresas = (await req('GET', '/empresas' + (K.inativas ? '?inativas=1' : ''))).empresas || []; }
     catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('empresas')) return;
     const resp = K.eu.responsavel;
     const linhas = K.empresas.map((e) => `<tr>
         <td><b>${esc(e.razaoSocial)}</b>${e.nomeFantasia ? `<br><small>${esc(e.nomeFantasia)}</small>` : ''}</td>
@@ -210,7 +229,11 @@
         <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
         <button type="button" class="btn btn-primary" id="kc-salvar" onclick="KCont.salvar(this,${id || 0})"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
       </div>`);
-    setTimeout(() => { const c = document.getElementById(focar || 'kc-cnpj'); if (c) { c.scrollIntoView({ block: 'center' }); c.focus(); } }, 50);
+    setTimeout(() => {
+      const c = document.getElementById(focar || 'kc-cnpj');
+      const jaDigitando = document.activeElement && document.getElementById('kc-modal').contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+      if (c && (focar || !jaDigitando)) { c.scrollIntoView({ block: 'center' }); c.focus(); }   // não rouba o foco de quem já começou a digitar
+    }, 50);
   }
   function modoMudou() {
     const m = (document.getElementById('kc-modo') || {}).value;
@@ -244,10 +267,12 @@
   const AREA_NOME = { honorarios: 'Honorários', financeiro: 'Financeiro', operacional: 'Operacional', contabil: 'Contábil', fiscal: 'Fiscal' };
   const uidDe = (u) => String(u.firebaseUid || u.id);
   async function telaAcessos() {
+    if (!naAba('acessos')) return;
     try {
       K.acessos = (await req('GET', '/acessos')).acessos || [];
       K.empresas = (await req('GET', '/empresas')).empresas || [];
     } catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('acessos')) return;
     const arq = (window.State && State.usuariosArquivados) || {};
     const users = ((window.Auth && Auth.users) || []).filter((u) => u.role !== 'master' && !arq[u.id]);
     const linhas = users.map((u) => {
@@ -304,9 +329,11 @@
   const ACAO_NOME = { 'empresa.criar': 'Empresa cadastrada', 'empresa.alterar': 'Empresa alterada', 'empresa.desativar': 'Empresa desativada',
     'empresa.reativar': 'Empresa reativada', 'acesso.gravar': 'Acesso definido', 'acesso.remover': 'Acesso removido' };
   async function telaAuditoria() {
+    if (!naAba('auditoria')) return;
     let regs, conf;
     try { [regs, conf] = await Promise.all([req('GET', '/auditoria'), req('GET', '/auditoria/conferir')]); }
     catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('auditoria')) return;
     const nomeUid = (uid) => { const u = ((window.Auth && Auth.users) || []).find((x) => uidDe(x) === uid); return u ? (u.name || u.username) : uid; };
     const linhas = (regs.registros || []).map((r) => `<tr><td style="white-space:nowrap">${esc(new Date(r.quando).toLocaleString('pt-BR'))}</td>
       <td>${esc(nomeUid(r.uid))}</td><td>${esc(ACAO_NOME[r.acao] || r.acao)}</td><td><small>${esc(r.dados && (r.dados.razaoSocial || r.dados.nome || (r.dados.depois && r.dados.depois.razaoSocial)) || r.alvo)}</small></td></tr>`).join('');
@@ -317,11 +344,329 @@
     </div>`);
   }
 
+  /* ══════════ F1a — HONORÁRIOS E FINANCEIRO DO ESCRITÓRIO ══════════ */
+  const brl = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const dBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
+  const cBR = (c) => (c ? String(c).split('-').reverse().join('/') : '');
+  const pode = (area) => !!(K.eu && K.eu.acesso && K.eu.acesso.areas && K.eu.acesso.areas[area] === 'editar');
+  const compHoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  const hojeISO = () => { const d = new Date(); return `${compHoje()}-${String(d.getDate()).padStart(2, '0')}`; };
+  const SIT = { aberto: ['em aberto', ''], vencido: ['vencido', 'off'], pago: ['pago', ''], cancelado: ['cancelado', 'off'] };
+  const sitBadge = (l) => { const s = SIT[l.situacao] || [l.situacao, '']; return `<span class="kc-badge ${s[1]}">${s[0]}</span>`; };
+  K.fin = { de: null, ate: null, tipo: '' };
+
+  async function telaHonorarios() {
+    if (!naAba('honorarios')) return;
+    let ks, avs, inad;
+    try { [ks, avs, inad] = await Promise.all([req('GET', '/honorarios/contratos'), req('GET', '/honorarios/avulsos'), req('GET', '/honorarios/inadimplencia')]); }
+    catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('honorarios')) return;
+    K.contratos = ks.contratos || []; K.indices = ks.indices || {}; K.avulsos = avs.avulsos || []; K.inad = inad;
+    if (!K.empresas || !K.empresas.length) { try { K.empresas = (await req('GET', '/empresas')).empresas || []; } catch (_) {} }
+    const ed = pode('honorarios');
+    const lk = K.contratos.map((k) => `<tr>
+      <td><b>${esc(k.empresa)}</b><br><small>${esc(k.descricao)}</small></td>
+      <td style="white-space:nowrap"><b>${brl(k.valorC)}</b>${k.decimoTerceiro ? '<br><small>+ 13º em dezembro</small>' : ''}</td>
+      <td>dia ${k.diaVencimento}<br><small>${k.mesVencimento === 'mesmo' ? 'do mesmo mês' : 'do mês seguinte'}</small></td>
+      <td>${esc(K.indices[k.indiceReajuste] || k.indiceReajuste)}<br><small>aniversário: mês ${k.mesAniversario}</small>
+        ${k.reajusteDevido ? `<br><a href="#" class="kc-pend" onclick="event.preventDefault();KCont.reajustar(${k.id})">⚠ reajuste devido este mês</a>` : ''}</td>
+      <td>${cBR(k.inicio)}${k.fim ? ' → ' + cBR(k.fim) : ''}</td>
+      ${ed ? `<td><div class="kc-linha-btns">
+        <button type="button" class="btn btn-sm btn-outline" onclick="KCont.contrato(${k.id})"><i class="fa-solid fa-pen"></i> Editar</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="KCont.reajustar(${k.id})"><i class="fa-solid fa-arrow-trend-up"></i> Reajustar</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="KCont.encerrar(this,${k.id})"><i class="fa-solid fa-flag-checkered"></i> Encerrar</button></div></td>` : ''}</tr>`).join('');
+    const la = K.avulsos.map((a) => `<tr><td>${esc(a.empresa)}</td><td>${esc(a.descricao)}</td><td>${brl(a.valorC)}</td><td>${cBR(a.competencia)}</td>
+      <td>${a.cobrancaRef ? '<span class="kc-badge">na cobrança</span>' : '<span class="kc-badge off">aguardando geração</span>'}</td>
+      ${ed ? `<td>${a.cobrancaRef ? '' : `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.cancelarAvulso(this,${a.id})">Cancelar</button>`}</td>` : ''}</tr>`).join('');
+    const li = (inad.empresas || []).map((g) => `<tr><td><b>${esc(g.empresa)}</b><br><small>${g.titulos.length} título(s)</small></td>
+      <td>${g.maiorAtrasoDias} dia(s)</td><td>${brl(g.valorC)}</td><td><b style="color:#B71C1C">${brl(g.atualizadoC)}</b></td>
+      <td>${g.titulos.map((t) => `<div style="white-space:nowrap"><small>${dBR(t.vencimento)} · ${brl(t.atualizado.totalC)}</small>
+        ${pode('financeiro') ? ` <button type="button" class="btn btn-sm btn-outline" onclick="KCont.baixar(${t.id},'honorarios')">Baixar</button>` : ''}</div>`).join('')}</td></tr>`).join('');
+    corpo(`
+      ${ed ? `<div class="card" style="padding:16px;margin-bottom:14px">
+        <b>Gerar as cobranças do mês</b>
+        <p class="kc-ajuda">Cria no financeiro as mensalidades dos contratos vigentes, o 13º (em dezembro) e os avulsos da competência. Gerar de novo não duplica.</p>
+        <div class="kc-acoes" style="margin-top:6px"><input type="month" id="kc-gerar-comp" value="${compHoje()}" style="min-height:40px">
+          <button type="button" class="btn btn-primary" onclick="KCont.gerar(this)"><i class="fa-solid fa-gears"></i> Gerar cobranças</button></div>
+        <div id="kc-gerar-msg" class="form-msg kc-msg"></div></div>` : ''}
+      <div class="card" style="padding:16px;margin-bottom:14px">
+        <b>${K.contratos.length} contrato(s) de honorários</b>
+        ${lk ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Empresa</th><th>Valor</th><th>Vencimento</th><th>Reajuste</th><th>Vigência</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${lk}</tbody></table></div>` : '<div class="kc-vazio">Nenhum contrato ainda.</div>'}
+        ${ed ? '<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.contrato(0)"><i class="fa-solid fa-plus"></i> Novo contrato</button><button type="button" class="btn btn-outline" onclick="KCont.avulso()"><i class="fa-solid fa-plus"></i> Serviço avulso</button></div>' : ''}
+      </div>
+      <div class="card" style="padding:16px;margin-bottom:14px"><b>Serviços avulsos</b>
+        ${la ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Empresa</th><th>Serviço</th><th>Valor</th><th>Competência</th><th>Situação</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${la}</tbody></table></div>` : '<div class="kc-vazio">Nenhum avulso.</div>'}</div>
+      <div class="card" style="padding:16px"><b>Inadimplência</b> — ${brl(inad.totalC)} em atraso, <b style="color:#B71C1C">${brl(inad.totalAtualizadoC)}</b> com multa e juros
+        ${li ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Empresa</th><th>Maior atraso</th><th>Original</th><th>Atualizado</th><th>Títulos</th></tr></thead><tbody>${li}</tbody></table></div>` : '<div class="kc-vazio">✓ Ninguém em atraso.</div>'}</div>`);
+  }
+
+  async function gerar(btn) {
+    const comp = document.getElementById('kc-gerar-comp').value;
+    let m;
+    try { m = await drgSubmit(btn, async () => (await req('POST', '/honorarios/gerar', { competencia: comp })).mensagem, { msg: 'kc-gerar-msg' }); } catch (_) { return; }
+    await telaHonorarios();                               // a lista já mostra os avulsos "na cobrança"…
+    const v = document.getElementById('kc-gerar-comp'); if (v) v.value = comp;
+    drgMsg('kc-gerar-msg', 'ok', m);                      // …e o ✓ continua na tela depois do recarregamento
+  }
+
+  function contrato(id) {
+    const k = (K.contratos || []).find((x) => x.id === id) || { diaVencimento: 10, mesVencimento: 'seguinte', multaPct: 2, jurosPctMes: 1, indiceReajuste: 'IPCA', inicio: compHoje() };
+    const emps = (K.empresas || []).filter((e) => e.ativa !== false).map((e) => `<option value="${e.id}" ${k.empresaId === e.id ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('');
+    const ind = Object.entries(K.indices || {}).map(([c, t]) => `<option value="${c}" ${k.indiceReajuste === c ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    modal(id ? '<i class="fa-solid fa-pen"></i> Editar contrato' : '<i class="fa-solid fa-plus"></i> Novo contrato de honorários', `
+      <div class="form-group"><label>Empresa <span class="required">*</span></label><select id="kh-emp"><option value="">— escolha —</option>${emps}</select></div>
+      <div class="form-group"><label>Descrição</label><input id="kh-desc" value="${esc(k.descricao || 'Honorários contábeis')}"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Valor mensal (R$) <span class="required">*</span></label><input id="kh-valor" inputmode="decimal" value="${k.valorC ? (k.valorC / 100).toFixed(2).replace('.', ',') : ''}"></div>
+        <div class="form-group"><label>Dia do vencimento <span class="required">*</span></label><input id="kh-dia" type="number" min="1" max="31" value="${k.diaVencimento}"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Vence no</label><select id="kh-mesv"><option value="seguinte" ${k.mesVencimento !== 'mesmo' ? 'selected' : ''}>mês seguinte ao serviço</option><option value="mesmo" ${k.mesVencimento === 'mesmo' ? 'selected' : ''}>mesmo mês do serviço</option></select></div>
+        <div class="form-group"><label class="kc-check" style="margin-top:28px"><input type="checkbox" id="kh-13" ${k.decimoTerceiro ? 'checked' : ''}> Cobra 13º honorário em dezembro</label></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Início <span class="required">*</span></label><input id="kh-ini" type="month" value="${k.inicio || ''}"></div>
+        <div class="form-group"><label>Fim (opcional)</label><input id="kh-fim" type="month" value="${k.fim || ''}"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Multa por atraso (%)</label><input id="kh-multa" inputmode="decimal" value="${k.multaPct}"></div>
+        <div class="form-group"><label>Juros ao mês (%)</label><input id="kh-juros" inputmode="decimal" value="${k.jurosPctMes}"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Índice de reajuste</label><select id="kh-ind">${ind}</select></div>
+        <div class="form-group"><label>Mês de aniversário</label><input id="kh-aniv" type="number" min="1" max="12" value="${k.mesAniversario || ''}" placeholder="mês do início"></div>
+      </div>
+      <div class="form-group"><label>Serviços incluídos</label><textarea id="kh-serv" rows="2" placeholder="fiscal, contábil, folha até 10 funcionários…">${esc(k.servicos || '')}</textarea></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarContrato(this,${id || 0})"><i class="fa-solid fa-floppy-disk"></i> Salvar</button></div>`);
+  }
+  async function salvarContrato(btn, id) {
+    const g = (i) => (document.getElementById(i) || {}).value || '';
+    const c = { empresaId: Number(g('kh-emp')), descricao: g('kh-desc'), valorMensal: g('kh-valor'), diaVencimento: Number(g('kh-dia')), mesVencimento: g('kh-mesv'),
+      decimoTerceiro: document.getElementById('kh-13').checked, inicio: g('kh-ini'), fim: g('kh-fim') || null, multaPct: g('kh-multa').replace(',', '.'),
+      jurosPctMes: g('kh-juros').replace(',', '.'), indiceReajuste: g('kh-ind'), mesAniversario: g('kh-aniv') ? Number(g('kh-aniv')) : undefined, servicos: g('kh-serv') };
+    try {
+      await drgSubmit(btn, async () => (await req(id ? 'PUT' : 'POST', id ? `/honorarios/contratos/${id}` : '/honorarios/contratos', c)).mensagem,
+        { msg: 'kc-msg', depois: () => { fechar(); telaHonorarios(); }, espera: 1200 });
+      btn.disabled = true;
+    } catch (_) {}
+  }
+  function reajustar(id) {
+    const k = (K.contratos || []).find((x) => x.id === id); if (!k) return;
+    const ult = (k.reajustes || []).slice(-3).reverse().map((r) => `<div><small>${cBR(r.vigencia)} · ${esc(K.indices[r.indice] || r.indice)} ${String(r.percentual).replace('.', ',')}% · ${brl(r.deC)} → ${brl(r.paraC)}</small></div>`).join('');
+    const ind = Object.entries(K.indices || {}).filter(([c]) => c !== 'NENHUM').map(([c, t]) => `<option value="${c}" ${k.indiceReajuste === c ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    modal(`<i class="fa-solid fa-arrow-trend-up"></i> Reajustar — ${esc(k.empresa)}`, `
+      <p>Valor atual: <b>${brl(k.valorC)}</b>. O reajuste vale para as cobranças geradas <b>a partir</b> da vigência — o que já foi gerado não muda.</p>
+      <div class="form-row">
+        <div class="form-group"><label>Índice</label><select id="kr-ind">${ind}</select></div>
+        <div class="form-group"><label>Percentual acumulado (%) <span class="required">*</span></label><input id="kr-pct" inputmode="decimal" placeholder="ex.: 4,5" oninput="KCont.previaReajuste(${k.valorC})"></div>
+      </div>
+      <div class="form-group"><label>Vale a partir de</label><input id="kr-vig" type="month" value="${compHoje()}"></div>
+      <div id="kr-previa" class="kc-ajuda"></div>
+      ${ult ? `<div class="kc-ajuda"><b>Últimos reajustes:</b>${ult}</div>` : ''}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarReajuste(this,${id})"><i class="fa-solid fa-check"></i> Aplicar reajuste</button></div>`);
+  }
+  function previaReajuste(valorC) {
+    const p = Number(String(document.getElementById('kr-pct').value).replace(',', '.'));
+    document.getElementById('kr-previa').innerHTML = Number.isFinite(p) && p ? `Novo valor: <b>${brl(Math.round(valorC * (1 + p / 100)))}</b>` : '';
+  }
+  async function salvarReajuste(btn, id) {
+    const body = { indice: document.getElementById('kr-ind').value, percentual: document.getElementById('kr-pct').value, vigencia: document.getElementById('kr-vig').value };
+    try { await drgSubmit(btn, async () => (await req('POST', `/honorarios/contratos/${id}/reajustar`, body)).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaHonorarios(); }, espera: 1800 }); btn.disabled = true; } catch (_) {}
+  }
+  async function encerrar(btn, id) {
+    const k = (K.contratos || []).find((x) => x.id === id) || {};
+    if (!(await drgConfirmar(`Encerrar o contrato de ${k.empresa}?\nAs cobranças já geradas continuam no financeiro; as próximas param de ser geradas.`, { ok: 'Encerrar' }))) return;
+    try { await drgSubmit(btn, async () => { await req('POST', `/honorarios/contratos/${id}/encerrar`, {}); }); await telaHonorarios(); } catch (e) { corpo(erroCard(e.message)); }
+  }
+  function avulso() {
+    const emps = (K.empresas || []).filter((e) => e.ativa !== false).map((e) => `<option value="${e.id}">${esc(e.razaoSocial)}</option>`).join('');
+    modal('<i class="fa-solid fa-plus"></i> Serviço avulso', `
+      <div class="form-group"><label>Empresa <span class="required">*</span></label><select id="ka-emp"><option value="">— escolha —</option>${emps}</select></div>
+      <div class="form-group"><label>Serviço <span class="required">*</span></label><input id="ka-desc" placeholder="ex.: IRPF do sócio, abertura de filial, alteração contratual"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Valor (R$) <span class="required">*</span></label><input id="ka-valor" inputmode="decimal"></div>
+        <div class="form-group"><label>Entra na cobrança de</label><input id="ka-comp" type="month" value="${compHoje()}"></div>
+      </div>
+      <div class="form-group"><label>Vencimento próprio (opcional)</label><input id="ka-venc" type="date"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarAvulso(this)"><i class="fa-solid fa-floppy-disk"></i> Lançar</button></div>`);
+  }
+  async function salvarAvulso(btn) {
+    const g = (i) => document.getElementById(i).value;
+    const b = { empresaId: Number(g('ka-emp')), descricao: g('ka-desc'), valor: g('ka-valor'), competencia: g('ka-comp'), vencimento: g('ka-venc') || null };
+    try { await drgSubmit(btn, async () => (await req('POST', '/honorarios/avulsos', b)).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaHonorarios(); }, espera: 1400 }); btn.disabled = true; } catch (_) {}
+  }
+  async function cancelarAvulso(btn, id) {
+    if (!(await drgConfirmar('Cancelar este serviço avulso? Ele não entra mais na cobrança.', { ok: 'Cancelar avulso', perigo: true }))) return;
+    try { await drgSubmit(btn, async () => { await req('POST', `/honorarios/avulsos/${id}/cancelar`, {}); }); await telaHonorarios(); } catch (e) { corpo(erroCard(e.message)); }
+  }
+
+  /* ── financeiro do escritório ── */
+  async function telaFinanceiro() {
+    if (!naAba('financeiro')) return;
+    const c = compHoje();
+    if (!K.fin.de) { const d = new Date(); d.setMonth(d.getMonth() - 1); K.fin.de = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+    if (!K.fin.ate) { const d = new Date(); d.setMonth(d.getMonth() + 2); K.fin.ate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+    let pn, ls, fl;
+    try {
+      [pn, ls, fl] = await Promise.all([req('GET', '/financeiro/painel'),
+        req('GET', `/financeiro/lancamentos?de=${K.fin.de}&ate=${K.fin.ate}${K.fin.tipo ? '&tipo=' + K.fin.tipo : ''}`),
+        req('GET', `/financeiro/fluxo?de=${K.fin.de}&ate=${K.fin.ate}`)]);
+    } catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('financeiro')) return;
+    K.lanc = ls.lancamentos || []; K.categorias = ls.categorias;
+    const ed = pode('financeiro');
+    const card = (t, v, sub, cor, click) => `<div class="card kc-kpi" ${click ? `style="cursor:pointer" onclick="${click}"` : ''}><small>${t}</small><b style="${cor ? 'color:' + cor : ''}">${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const kpis = [
+      card('Recebido no mês', brl(pn.receitaMesC), cBR(pn.competencia)),
+      card('Pago no mês', brl(pn.despesaMesC)),
+      card('Resultado do mês', brl(pn.resultadoMesC), pn.margemMes == null ? '' : `margem ${String(pn.margemMes).replace('.', ',')}%`, pn.resultadoMesC < 0 ? '#B71C1C' : '#1B5E20'),
+      card('Honorários recorrentes', brl(pn.honorariosRecorrentesC), `${pn.clientesAtivos} cliente(s) · ticket ${brl(pn.ticketMedioC)}`),
+      card('Meta do mês', pn.metaMensalC ? `${String(pn.metaAtingida).replace('.', ',')}%` : 'definir', pn.metaMensalC ? `${brl(pn.faturadoMesC)} de ${brl(pn.metaMensalC)}` : 'clique para definir', '', ed ? 'KCont.configFin()' : ''),
+      card('Inadimplência', brl(pn.inadimplenciaC), `${pn.titulosVencidos} título(s) · ${String(pn.inadimplenciaPct).replace('.', ',')}%`, pn.inadimplenciaC ? '#B71C1C' : '', "KCont.aba('honorarios')"),
+      card('A receber em 30 dias', brl(pn.aReceber30C)),
+      card('A pagar em 30 dias', brl(pn.aPagar30C)),
+    ].join('');
+    const reaj = (pn.reajustesDoMes || []).length ? `<div class="kc-aviso" style="cursor:pointer" onclick="KCont.aba('honorarios')">⚠ ${pn.reajustesDoMes.length} contrato(s) com reajuste devido este mês: ${pn.reajustesDoMes.map((r) => esc(r.empresa)).join(', ')} — clique para reajustar</div>` : '';
+    const linhas = K.lanc.map((l) => `<tr>
+      <td style="white-space:nowrap">${dBR(l.vencimento)}</td>
+      <td>${l.tipo === 'receber' ? '<span class="kc-badge">receber</span>' : '<span class="kc-badge off">pagar</span>'}</td>
+      <td>${esc(l.descricao)}<br><small>${esc(l.categoria)}${l.fornecedor ? ' · ' + esc(l.fornecedor) : ''}</small></td>
+      <td style="white-space:nowrap">${brl(l.valorC)}${l.situacao === 'vencido' && l.tipo === 'receber' ? `<br><small style="color:#B71C1C">${brl(l.atualizado.totalC)} hoje</small>` : ''}</td>
+      <td>${sitBadge(l)}${l.pagoEm ? `<br><small>${dBR(l.pagoEm)} · ${brl(l.valorPagoC)}</small>` : ''}</td>
+      ${ed ? `<td><div class="kc-linha-btns">${l.pagoEm ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.motivo(${l.id},'estornar')">Estornar</button>`
+        : `<button type="button" class="btn btn-sm btn-primary" onclick="KCont.baixar(${l.id},'financeiro')">Baixar</button>
+           <button type="button" class="btn btn-sm btn-outline" onclick="KCont.motivo(${l.id},'cancelar')">Cancelar</button>`}</div></td>` : ''}</tr>`).join('');
+    const fluxo = (fl.meses || []).map((m) => `<tr><td>${cBR(m.competencia)}</td>
+      <td>${brl(m.entradasRealizadasC)}</td><td>${brl(m.entradasPrevistasC + m.honorariosAGerarC)}</td>
+      <td>${brl(m.saidasRealizadasC)}</td><td>${brl(m.saidasPrevistasC)}</td>
+      <td style="${m.resultadoC < 0 ? 'color:#B71C1C' : ''}">${brl(m.resultadoC)}</td><td><b style="${m.saldoC < 0 ? 'color:#B71C1C' : ''}">${brl(m.saldoC)}</b></td></tr>`).join('');
+    corpo(`${reaj}<div class="kc-kpis">${kpis}</div>
+      <div class="card" style="padding:16px;margin:14px 0">
+        <div class="kc-filtros">
+          <label>De <input type="month" id="kf-de" value="${K.fin.de}"></label>
+          <label>Até <input type="month" id="kf-ate" value="${K.fin.ate}"></label>
+          <label>Tipo <select id="kf-tipo"><option value="">todos</option><option value="receber" ${K.fin.tipo === 'receber' ? 'selected' : ''}>a receber</option><option value="pagar" ${K.fin.tipo === 'pagar' ? 'selected' : ''}>a pagar</option></select></label>
+          <button type="button" class="btn btn-outline" onclick="KCont.filtrarFin()"><i class="fa-solid fa-filter"></i> Filtrar</button>
+        </div>
+        ${linhas ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Vencimento</th><th>Tipo</th><th>Descrição</th><th>Valor</th><th>Situação</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>` : '<div class="kc-vazio">Nada no período.</div>'}
+        <div class="kc-acoes">
+          ${ed ? '<button type="button" class="btn btn-primary" onclick="KCont.lancamento()"><i class="fa-solid fa-plus"></i> Novo lançamento</button>' : ''}
+          <button type="button" class="btn btn-outline" onclick="KCont.exportar(this)"><i class="fa-solid fa-file-csv"></i> Exportar p/ contador</button>
+          ${ed ? '<button type="button" class="btn btn-outline" onclick="KCont.configFin()"><i class="fa-solid fa-sliders"></i> Saldo inicial e meta</button>' : ''}
+        </div>
+        <div id="kf-msg" class="form-msg kc-msg"></div>
+      </div>
+      <div class="card" style="padding:16px"><b>Fluxo de caixa</b> <small>— realizado até hoje; previsto = em aberto + honorários ainda não gerados</small>
+        ${fl.saldoInicialData ? '' : '<div class="kc-aviso" style="margin-top:8px">Informe o saldo inicial do caixa para o saldo acumulado ficar certo.</div>'}
+        <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Mês</th><th>Recebido</th><th>A receber</th><th>Pago</th><th>A pagar</th><th>Resultado</th><th>Saldo</th></tr></thead><tbody>${fluxo}</tbody></table></div></div>`);
+  }
+  function filtrarFin() {
+    K.fin.de = document.getElementById('kf-de').value; K.fin.ate = document.getElementById('kf-ate').value; K.fin.tipo = document.getElementById('kf-tipo').value;
+    telaFinanceiro();
+  }
+  function baixar(id, volta) {
+    const todos = [...(K.lanc || []), ...((K.inad && K.inad.empresas) || []).flatMap((g) => g.titulos)];
+    const l = todos.find((x) => x.id === id); if (!l) return;
+    const desc = l.descricao;
+    const sugeridoC = l.tipo === 'receber' && l.situacao === 'vencido' ? l.atualizado.totalC : l.valorC;
+    modal('<i class="fa-solid fa-check"></i> Baixar pagamento', `
+      <p><b>${esc(desc)}</b></p>
+      <div class="form-row">
+        <div class="form-group"><label>Data do pagamento</label><input id="kb-data" type="date" value="${hojeISO()}"></div>
+        <div class="form-group"><label>Valor pago (R$)</label><input id="kb-valor" inputmode="decimal" value="${(sugeridoC / 100).toFixed(2).replace('.', ',')}"></div>
+      </div>
+      <div class="form-group"><label>Forma</label><select id="kb-forma"><option>pix</option><option>boleto</option><option>transferência</option><option>dinheiro</option><option>cartão</option><option>débito automático</option></select></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarBaixa(this,${id},'${volta}')"><i class="fa-solid fa-check"></i> Confirmar baixa</button></div>`);
+  }
+  async function salvarBaixa(btn, id, volta) {
+    const b = { pagoEm: document.getElementById('kb-data').value, valorPago: document.getElementById('kb-valor').value, forma: document.getElementById('kb-forma').value };
+    try { await drgSubmit(btn, async () => (await req('POST', `/financeiro/lancamentos/${id}/baixar`, b)).mensagem, { msg: 'kc-msg', depois: () => { fechar(); (volta === 'honorarios' ? telaHonorarios : telaFinanceiro)(); }, espera: 1400 }); btn.disabled = true; } catch (_) {}
+  }
+  function motivo(id, acao) {
+    const l = (K.lanc || []).find((x) => x.id === id) || {};
+    const t = acao === 'estornar' ? 'Estornar a baixa' : 'Cancelar lançamento';
+    modal(`<i class="fa-solid fa-rotate-left"></i> ${t}`, `
+      <p><b>${esc(l.descricao)}</b> — ${brl(l.valorC)}</p>
+      <p class="kc-ajuda">${acao === 'estornar' ? 'O título volta a ficar em aberto.' : 'O lançamento sai das contas, mas continua no histórico e na auditoria. Cobrança cancelada não volta ao gerar o mês de novo.'}</p>
+      <div class="form-group"><label>Motivo <span class="required">*</span></label><input id="km-motivo" placeholder="fica registrado na auditoria"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Voltar</button>
+        <button type="button" class="btn btn-primary" style="background:#C62828;border-color:#C62828" onclick="KCont.salvarMotivo(this,${id},'${acao}')">${t}</button></div>`);
+  }
+  async function salvarMotivo(btn, id, acao) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/financeiro/lancamentos/${id}/${acao}`, { motivo: document.getElementById('km-motivo').value })).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaFinanceiro(); }, espera: 1400 }); btn.disabled = true; } catch (_) {}
+  }
+  function lancamento() {
+    const cat = (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join('');
+    modal('<i class="fa-solid fa-plus"></i> Novo lançamento', `
+      <div class="form-row">
+        <div class="form-group"><label>Tipo</label><select id="kl-tipo" onchange="document.getElementById('kl-cat').innerHTML=this.value==='pagar'?KCont._cat('pagar'):KCont._cat('receber')"><option value="pagar">a pagar</option><option value="receber">a receber</option></select></div>
+        <div class="form-group"><label>Categoria</label><select id="kl-cat">${cat('pagar')}</select></div>
+      </div>
+      <div class="form-group"><label>Descrição <span class="required">*</span></label><input id="kl-desc"></div>
+      <div class="form-group"><label>Fornecedor / pagador</label><input id="kl-forn"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Valor (R$) <span class="required">*</span></label><input id="kl-valor" inputmode="decimal"></div>
+        <div class="form-group"><label>Vencimento <span class="required">*</span></label><input id="kl-venc" type="date" value="${hojeISO()}"></div>
+      </div>
+      <div class="form-group"><label>Repetir por quantos meses</label><input id="kl-rep" type="number" min="1" max="60" value="1"><small class="kc-ajuda">Aluguel, sistema, pró-labore: crie os meses de uma vez (mesmo dia; dia 31 vira o último dia do mês).</small></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarLancamento(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar</button></div>`);
+  }
+  async function salvarLancamento(btn) {
+    const g = (i) => document.getElementById(i).value;
+    const b = { tipo: g('kl-tipo'), categoria: g('kl-cat'), descricao: g('kl-desc'), fornecedor: g('kl-forn'), valor: g('kl-valor'), vencimento: g('kl-venc'), repetirMeses: Number(g('kl-rep') || 1) };
+    try { await drgSubmit(btn, async () => (await req('POST', '/financeiro/lancamentos', b)).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaFinanceiro(); }, espera: 1400 }); btn.disabled = true; } catch (_) {}
+  }
+  function configFin() {
+    modal('<i class="fa-solid fa-sliders"></i> Saldo inicial e meta', `
+      <p class="kc-ajuda">O saldo inicial é o dinheiro em caixa/banco numa data. Daí em diante o fluxo soma o que entra e sai.</p>
+      <div class="form-row">
+        <div class="form-group"><label>Saldo inicial (R$)</label><input id="kg-saldo" inputmode="decimal"></div>
+        <div class="form-group"><label>Na data</label><input id="kg-data" type="date" value="${hojeISO()}"></div>
+      </div>
+      <div class="form-group"><label>Meta de faturamento mensal (R$)</label><input id="kg-meta" inputmode="decimal"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarConfigFin(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar</button></div>`);
+  }
+  async function salvarConfigFin(btn) {
+    const b = { saldoInicial: document.getElementById('kg-saldo').value, saldoInicialData: document.getElementById('kg-data').value, metaMensal: document.getElementById('kg-meta').value };
+    if (!b.saldoInicial && !b.metaMensal) { drgMsg('kc-msg', 'erro', 'Preencha o saldo inicial, a meta, ou os dois.'); return; }
+    try { await drgSubmit(btn, async () => (await req('PUT', '/financeiro/config', b)).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaFinanceiro(); }, espera: 1200 }); btn.disabled = true; } catch (_) {}
+  }
+  /* CSV com o token (o navegador não manda Authorization num link comum) */
+  async function exportar(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        const fu = firebase.auth().currentUser;
+        const r = await fetch(`${api()}/contabil/api/financeiro/exportar.csv?de=${K.fin.de}&ate=${K.fin.ate}`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+        const blob = await r.blob();
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `financeiro_${K.fin.de}_${K.fin.ate}.csv`;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        return 'CSV baixado (abre no Excel; separador ponto e vírgula).';
+      }, { msg: 'kf-msg' });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
     aba: (k) => { K.aba = k; abrir(); },
     inativas: (v) => { K.inativas = !!v; telaEmpresas(); },
+    gerar, contrato, salvarContrato, reajustar, previaReajuste, salvarReajuste, encerrar, avulso, salvarAvulso, cancelarAvulso,
+    filtrarFin, baixar, salvarBaixa, motivo, salvarMotivo, lancamento, salvarLancamento, configFin, salvarConfigFin, exportar,
+    _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
   };
   const showOriginal = window.showSection;
   if (typeof showOriginal === 'function') {

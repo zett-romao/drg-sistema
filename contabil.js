@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = '';   // ⏸ preencher quando a hospedagem for decidida (ex.: https://contabil.drsystems.dev.br)
-  const VERSAO_TELA = '0.1.0';
+  const VERSAO_TELA = '0.2.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -68,6 +68,11 @@
       .kc-badge.off{background:#F3E5E5;color:#8B1E1E}
       .kc-vazio{padding:28px;text-align:center;color:var(--text-muted)}
       .kc-msg{margin-top:10px;font-size:14px;font-weight:600}
+      .kc-sub{margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--border,#ddd);font-size:15px}
+      .kc-ajuda{font-size:13px;color:var(--text-muted);margin:0 0 10px}
+      .kc-aviso{background:#FFF8E1;color:#7A4F00;border-left:4px solid #F9A825;padding:8px 10px;border-radius:6px;margin:0 0 8px;font-size:13px;font-weight:600}
+      .kc-check{display:flex;gap:8px;align-items:center;font-weight:400;margin:4px 0}
+      .kc-pend{color:#B26A00;font-weight:600;font-size:12px}
       .kc-areas{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
       .kc-emps{max-height:220px;overflow:auto;border:1px solid var(--border,#ddd);border-radius:8px;padding:8px}
       .kc-emps label{display:flex;gap:8px;align-items:center;padding:4px 0;font-weight:400}
@@ -121,7 +126,9 @@
         <td style="white-space:nowrap">${esc(fmtCnpj(e.cnpj))}</td>
         <td>${esc((K.eu.regimes || {})[e.regime] || e.regime)}</td>
         <td>${esc(e.uf || '')}</td>
-        <td>${e.ativa ? '<span class="kc-badge">ativa</span>' : '<span class="kc-badge off">desativada</span>'}</td>
+        <td>${e.ativa ? '<span class="kc-badge">ativa</span>' : '<span class="kc-badge off">desativada</span>'}
+          <span class="kc-badge" title="${esc((K.eu.modos || {})[e.modoContabil] || '')}">${{ interna: 'contab. interna', externa: 'contab. externa', ambas: 'interna + externa' }[e.modoContabil] || 'contab. interna'}</span>
+          ${(e.pendencias || []).length ? `<br><a href="#" class="kc-pend" onclick="event.preventDefault();KCont.editar(${e.id},'kc-rt-nome')" title="${esc(e.pendencias.join('\n'))}">⚠ ${e.pendencias.length} pendência(s)</a>` : ''}</td>
         ${resp ? `<td><div class="kc-linha-btns">
           <button type="button" class="btn btn-sm btn-outline" onclick="KCont.editar(${e.id})"><i class="fa-solid fa-pen"></i> Editar</button>
           <button type="button" class="btn btn-sm btn-outline" onclick="KCont.ativar(this,${e.id},${!e.ativa})">${e.ativa ? '<i class="fa-solid fa-box-archive"></i> Desativar' : '<i class="fa-solid fa-rotate-left"></i> Reativar'}</button>
@@ -144,9 +151,13 @@
   }
   function fechar() { document.getElementById('kc-modal').classList.add('hidden'); }
 
-  function editar(id) {
+  function editar(id, focar) {
     const e = K.empresas.find((x) => x.id === id) || {};
     const v = (k) => esc(e[k] || '');
+    const rt = e.responsavelTecnico || {}, ce = e.contadorExterno || {};
+    const modo = e.modoContabil || 'interna';
+    const modos = Object.entries(K.eu.modos || {}).map(([k, t]) => `<option value="${k}" ${modo === k ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    const pend = (e.pendencias || []).map((p) => `<div class="kc-aviso">⚠ ${esc(p)}</div>`).join('');
     const regimes = Object.entries(K.eu.regimes || {}).map(([k, t]) => `<option value="${k}" ${e.regime === k ? 'selected' : ''}>${esc(t)}</option>`).join('');
     modal(id ? '<i class="fa-solid fa-pen"></i> Editar empresa' : '<i class="fa-solid fa-plus"></i> Nova empresa', `
       <div class="form-row">
@@ -173,19 +184,48 @@
       </div>
       <div class="form-group"><label>Responsável no cliente</label><input id="kc-resp" value="${v('responsavel')}"></div>
       <div class="form-group"><label>Observações</label><textarea id="kc-obs" rows="2">${v('observacoes')}</textarea></div>
+      <h4 class="kc-sub">⚖️ Contabilidade</h4>
+      ${pend}
+      <div class="form-group"><label>Quem faz a contabilidade</label><select id="kc-modo" onchange="KCont.modoMudou()">${modos}</select></div>
+      <p class="kc-ajuda">O Kronos faz tudo sozinho. O contador só é exigido nos atos que a lei reserva a ele (escrituração, balanço/DRE e, conforme o regime, ECD, ECF e DECORE). O responsável técnico pode ser o próprio contador externo.</p>
+      <div class="form-row">
+        <div class="form-group"><label>Responsável técnico (contador)</label><input id="kc-rt-nome" value="${esc(rt.nome || '')}" placeholder="nome"></div>
+        <div class="form-group"><label>CRC</label><input id="kc-rt-crc" value="${esc(rt.crc || '')}" placeholder="1SP123456/O-5"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>CPF do RT</label><input id="kc-rt-cpf" value="${esc(rt.cpf || '')}"></div>
+        <div class="form-group"><label>E-mail do RT</label><input id="kc-rt-email" type="email" value="${esc(rt.email || '')}"></div>
+      </div>
+      <label class="kc-check"><input type="checkbox" id="kc-rt-cert" ${rt.temCertificado ? 'checked' : ''}> O RT tem certificado digital (e-CPF) — necessário para ECD e ECF</label>
+      <label class="kc-check"><input type="checkbox" id="kc-rt-ext" ${rt.externo ? 'checked' : ''}> O RT é do escritório externo</label>
+      <div id="kc-externo" style="${modo === 'interna' ? 'display:none' : ''}">
+        <div class="form-row">
+          <div class="form-group"><label>Escritório contábil externo</label><input id="kc-ce-nome" value="${esc(ce.escritorio || '')}"></div>
+          <div class="form-group"><label>E-mail que recebe as exportações</label><input id="kc-ce-email" type="email" value="${esc(ce.email || '')}"></div>
+        </div>
+        <div class="form-group"><label>Telefone do escritório</label><input id="kc-ce-tel" value="${esc(ce.telefone || '')}"></div>
+      </div>
       <div id="kc-msg" class="form-msg kc-msg"></div>
       <div class="kc-acoes">
         <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
         <button type="button" class="btn btn-primary" id="kc-salvar" onclick="KCont.salvar(this,${id || 0})"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
       </div>`);
-    setTimeout(() => { const c = document.getElementById('kc-cnpj'); if (c) c.focus(); }, 50);
+    setTimeout(() => { const c = document.getElementById(focar || 'kc-cnpj'); if (c) { c.scrollIntoView({ block: 'center' }); c.focus(); } }, 50);
+  }
+  function modoMudou() {
+    const m = (document.getElementById('kc-modo') || {}).value;
+    const b = document.getElementById('kc-externo'); if (b) b.style.display = m === 'interna' ? 'none' : '';
   }
 
   async function salvar(btn, id) {
     const g = (i) => (document.getElementById(i) || {}).value || '';
     const corpoReq = { cnpj: g('kc-cnpj'), regime: g('kc-regime'), razaoSocial: g('kc-razao'), nomeFantasia: g('kc-fantasia'),
       inscricaoEstadual: g('kc-ie'), inscricaoMunicipal: g('kc-im'), cnaePrincipal: g('kc-cnae'), uf: g('kc-uf'), municipio: g('kc-mun'),
-      codMunicipioIbge: g('kc-ibge'), email: g('kc-email'), telefone: g('kc-tel'), responsavel: g('kc-resp'), observacoes: g('kc-obs') };
+      codMunicipioIbge: g('kc-ibge'), email: g('kc-email'), telefone: g('kc-tel'), responsavel: g('kc-resp'), observacoes: g('kc-obs'),
+      modoContabil: g('kc-modo') || 'interna',
+      responsavelTecnico: { nome: g('kc-rt-nome'), crc: g('kc-rt-crc'), cpf: g('kc-rt-cpf'), email: g('kc-rt-email'),
+        temCertificado: !!(document.getElementById('kc-rt-cert') || {}).checked, externo: !!(document.getElementById('kc-rt-ext') || {}).checked },
+      contadorExterno: { escritorio: g('kc-ce-nome'), email: g('kc-ce-email'), telefone: g('kc-ce-tel') } };
     try {
       await drgSubmit(btn, async () => (await req(id ? 'PUT' : 'POST', id ? `/empresas/${id}` : '/empresas', corpoReq)).mensagem,
         { msg: 'kc-msg', depois: () => { fechar(); telaEmpresas(); }, espera: 1200 });
@@ -279,7 +319,7 @@
 
   /* ── ligação com o Kronos ── */
   window.KCont = {
-    abrir, fechar, editar, salvar, ativar, acesso, salvarAcesso, removerAcesso,
+    abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
     aba: (k) => { K.aba = k; abrir(); },
     inativas: (v) => { K.inativas = !!v; telaEmpresas(); },
   };

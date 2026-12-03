@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://54-21-3-211.sslip.io';   // AWS Lightsail SP (03/12/2026). Trocar por https://api-contabil.drsystems.dev.br quando o registro DNS existir
-  const VERSAO_TELA = '0.4.0';
+  const VERSAO_TELA = '0.5.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -198,6 +198,11 @@
         <div class="form-group"><label>CNAE principal</label><input id="kc-cnae" value="${v('cnaePrincipal')}"></div>
         <div class="form-group"><label>UF</label><input id="kc-uf" maxlength="2" value="${v('uf')}"></div>
       </div>
+      <div class="form-group"><label>Endereço (rua, número)</label><input id="kc-end" value="${v('endereco')}" placeholder="exigido para boleto registrado"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Bairro</label><input id="kc-bairro" value="${v('bairro')}"></div>
+        <div class="form-group"><label>CEP</label><input id="kc-cep" value="${v('cep')}" inputmode="numeric" maxlength="9"></div>
+      </div>
       <div class="form-row">
         <div class="form-group"><label>Município</label><input id="kc-mun" value="${v('municipio')}"></div>
         <div class="form-group"><label>Código IBGE</label><input id="kc-ibge" maxlength="7" value="${v('codMunicipioIbge')}"></div>
@@ -248,7 +253,7 @@
   async function salvar(btn, id) {
     const g = (i) => (document.getElementById(i) || {}).value || '';
     const corpoReq = { cnpj: g('kc-cnpj'), regime: g('kc-regime'), razaoSocial: g('kc-razao'), nomeFantasia: g('kc-fantasia'),
-      inscricaoEstadual: g('kc-ie'), inscricaoMunicipal: g('kc-im'), cnaePrincipal: g('kc-cnae'), uf: g('kc-uf'), municipio: g('kc-mun'),
+      inscricaoEstadual: g('kc-ie'), inscricaoMunicipal: g('kc-im'), cnaePrincipal: g('kc-cnae'), uf: g('kc-uf'), municipio: g('kc-mun'), endereco: g('kc-end'), bairro: g('kc-bairro'), cep: g('kc-cep'),
       codMunicipioIbge: g('kc-ibge'), email: g('kc-email'), telefone: g('kc-tel'), responsavel: g('kc-resp'), observacoes: g('kc-obs'),
       modoContabil: g('kc-modo') || 'interna',
       responsavelTecnico: { nome: g('kc-rt-nome'), crc: g('kc-rt-crc'), cpf: g('kc-rt-cpf'), email: g('kc-rt-email'),
@@ -544,7 +549,7 @@
       <td>${esc(l.descricao)}<br><small>${esc(l.categoria)}${l.fornecedor ? ' · ' + esc(l.fornecedor) : ''}</small></td>
       <td style="white-space:nowrap">${brl(l.valorC)}${l.situacao === 'vencido' && l.tipo === 'receber' ? `<br><small style="color:#B71C1C">${brl(l.atualizado.totalC)} hoje</small>` : ''}</td>
       <td>${sitBadge(l)}${l.pagoEm ? `<br><small>${dBR(l.pagoEm)} · ${brl(l.valorPagoC)}${l.forma ? ' · ' + esc(l.forma) : ''}</small>` : ''}
-        ${l.cobranca ? `<br><a href="#" class="kc-cob" onclick="event.preventDefault();KCont.verCobranca(${l.id})">🧾 cobrança ${esc({ emitido: 'emitida', pago: 'paga', vencido: 'vencida', cancelado: 'cancelada', estornado: 'estornada' }[l.cobranca.status] || l.cobranca.status)}</a>` : ''}</td>
+        ${l.cobranca ? `<br><a href="#" class="kc-cob" onclick="event.preventDefault();KCont.verCobranca(${l.id})">🧾 cobrança ${esc({ emitido: 'emitida', pago: 'paga', vencido: 'vencida', cancelado: 'cancelada', estornado: 'estornada', aguardando_remessa: 'aguardando remessa', remetido: 'enviada ao banco', registrado: 'registrada no banco', rejeitado: 'rejeitada pelo banco' }[l.cobranca.status] || l.cobranca.status)}</a>` : ''}</td>
       ${ed ? `<td><div class="kc-linha-btns">${l.pagoEm ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.motivo(${l.id},'estornar')">Estornar</button>`
         : `${l.tipo === 'receber' && l.empresaId && !l.cobranca ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.cobrar(this,${l.id})"><i class="fa-solid fa-paper-plane"></i> Cobrar</button>` : ''}
            <button type="button" class="btn btn-sm btn-primary" onclick="KCont.baixar(${l.id},'financeiro')">Baixar</button>
@@ -732,6 +737,9 @@
         ${c.ativa ? '' : '<span class="kc-badge off">desativada</span>'}<br><small>${esc(nomeCon(c.conector))}${c.config.banco ? ' · ' + esc(c.config.banco) : ''}</small></div>
       ${c.ativa ? `<div class="kc-linha-btns">
         <button type="button" class="btn btn-sm btn-outline" onclick="KCont.testarConta(this,${c.id})">Testar</button>
+        ${c.conector === 'cnab240' ? `<button type="button" class="btn btn-sm btn-primary" onclick="KCont.remessa(this,${c.id})"><i class="fa-solid fa-file-export"></i> Gerar remessa</button>
+        <label class="btn btn-sm btn-outline" style="margin:0"><i class="fa-solid fa-file-import"></i> Importar retorno<input type="file" hidden onchange="KCont.retorno(this,${c.id})"></label>
+        <button type="button" class="btn btn-sm btn-outline" onclick="KCont.arquivos(${c.id})">Arquivos</button>` : ''}
         ${resp && !c.padrao ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.acaoConta(this,${c.id},'padrao')">Tornar padrão</button>` : ''}
         ${resp ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.ambienteConta(${c.id},'${c.ambiente === 'producao' ? 'teste' : 'producao'}')">${c.ambiente === 'producao' ? 'Voltar a teste' : 'Ligar produção'}</button>
         <button type="button" class="btn btn-sm btn-outline" onclick="KCont.acaoConta(this,${c.id},'desativar')">Desativar</button>` : ''}</div>` : ''}</div>`).join('');
@@ -811,6 +819,49 @@
     } catch (_) {}
   }
 
+  /* ── CNAB 240: remessa (download), retorno (upload), histórico ── */
+  function baixarTexto(nome, conteudo) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([conteudo], { type: 'text/plain' })); a.download = nome;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  async function remessa(btn, id) {
+    try {
+      await drgSubmit(btn, async () => { const r = await req('POST', `/cobranca/contas/${id}/remessa`, {}); baixarTexto(r.nome, r.conteudo); return r.mensagem; }, { msg: 'kc-msg' });
+    } catch (_) {}
+  }
+  async function retorno(input, id) {
+    const f = input.files && input.files[0]; if (!f) return;
+    const lbl = input.closest('label'); const original = lbl.innerHTML;
+    lbl.classList.add('disabled'); lbl.style.pointerEvents = 'none'; lbl.firstChild && (lbl.childNodes[1].textContent = ' ⏳ Lendo… aguarde');
+    try {
+      const conteudo = await f.text();
+      const r = await req('POST', `/cobranca/contas/${id}/retorno`, { conteudo, nome: f.name });
+      drgMsg('kc-msg', r.rejeitados ? 'erro' : 'ok', r.mensagem + (r.avisos && r.avisos.length ? ' ' + r.avisos.join(' | ') : ''));
+    } catch (e) { drgMsg('kc-msg', 'erro', e.message); }
+    finally { lbl.innerHTML = original; lbl.style.pointerEvents = ''; lbl.classList.remove('disabled'); }
+  }
+  async function arquivos(id) {
+    let r; try { r = await req('GET', `/cobranca/contas/${id}/arquivos`); } catch (e) { return drgMsg('kc-msg', 'erro', e.message); }
+    const linhas = (r.arquivos || []).map((a) => `<tr><td>${a.tipo === 'remessa' ? '📤 remessa' : '📥 retorno'}${a.sequencial ? ' nº ' + a.sequencial : ''}</td><td>${dBR(a.criado_em)}</td>
+      <td><small>${a.tipo === 'remessa' ? `${a.resumo.titulos} título(s) · ${brl(a.resumo.totalC)}` : `${a.resumo.itens} item(ns) · ${a.resumo.pagos} pago(s) · ${a.resumo.rejeitados} rejeitado(s)`}</small></td>
+      <td><button type="button" class="btn btn-sm btn-outline" onclick="KCont.baixarArquivo(this,${a.id})">Baixar</button></td></tr>`).join('');
+    modal('📄 Arquivos CNAB', `${linhas ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Arquivo</th><th>Data</th><th>Resumo</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>` : '<div class="kc-vazio">Nenhum arquivo ainda.</div>'}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.contasCobranca()">Voltar</button></div>`);
+  }
+  async function baixarArquivo(btn, id) {
+    try {
+      await drgSubmit(btn, async () => {
+        const fu = firebase.auth().currentUser;
+        const r = await fetch(`${api()}/contabil/api/cobranca/arquivos/${id}`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+        const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || `cnab_${id}.txt`;
+        baixarTexto(nome, await r.text()); return 'Arquivo baixado.';
+      }, { msg: 'kc-msg' });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
@@ -819,6 +870,7 @@
     gerar, contrato, salvarContrato, reajustar, previaReajuste, salvarReajuste, encerrar, avulso, salvarAvulso, cancelarAvulso,
     filtrarFin, baixar, salvarBaixa, motivo, salvarMotivo, lancamento, salvarLancamento, configFin, salvarConfigFin, exportar,
     cobrar, copiar, verCobranca, emitirLote, sincronizar, contasCobranca, novaConta, camposConta, salvarConta, testarConta, acaoConta, ambienteConta, confirmarProducao,
+    remessa, retorno, arquivos, baixarArquivo,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
   };
   const showOriginal = window.showSection;

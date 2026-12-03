@@ -10,7 +10,7 @@
  * ========================================================================== */
 (function () {
   'use strict';
-  const KC_API_URL = 'https://54-21-3-211.sslip.io';   // AWS Lightsail SP (03/12/2026). Trocar por https://api-contabil.drsystems.dev.br quando o registro DNS existir
+  const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
   const VERSAO_TELA = '0.5.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 

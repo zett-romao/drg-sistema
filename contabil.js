@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.5.0';
+  const VERSAO_TELA = '0.6.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -83,6 +83,8 @@
       .kc-conta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border,#eee)}
       .kc-conta.off{opacity:.55}
       .kc-cob{font-size:12px;font-weight:600}
+      .kc-etapa{border:1px solid var(--border,#e3e3e3);border-radius:8px;padding:10px;margin-bottom:10px}
+      .kc-previa{margin:0 0 10px 18px;font-size:13px}
       .kc-filtros{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:end;margin-bottom:10px}
       .kc-filtros label{display:flex;flex-direction:column;gap:4px;font-size:13px}
       .kc-filtros input,.kc-filtros select,.kc-filtros .btn{min-height:40px}
@@ -174,6 +176,8 @@
     document.getElementById('kc-modal').classList.remove('hidden');
   }
   function fechar() { document.getElementById('kc-modal').classList.add('hidden'); }
+  /* 🔒 recarregar o modal DEPOIS de um tempo só se ele ainda estiver aberto — senão "Fechar" reabria sozinho (achado no teste de tela) */
+  const seAberto = (fn) => () => { const m = document.getElementById('kc-modal'); if (m && !m.classList.contains('hidden')) fn(); };
 
   function editar(id, focar) {
     const e = K.empresas.find((x) => x.id === id) || {};
@@ -585,6 +589,7 @@
           <button type="button" class="btn btn-primary" onclick="KCont.emitirLote(this)"><i class="fa-solid fa-paper-plane"></i> Emitir cobranças do mês</button>
           <button type="button" class="btn btn-outline" onclick="KCont.sincronizar(this)"><i class="fa-solid fa-rotate"></i> Consultar bancos agora</button>` : ''}
           <button type="button" class="btn btn-outline" onclick="KCont.contasCobranca()"><i class="fa-solid fa-building-columns"></i> Contas de cobrança</button>
+          <button type="button" class="btn btn-outline" onclick="KCont.regua()"><i class="fa-solid fa-bell"></i> Régua de lembretes</button>
         </div>
         <div id="kf-cob-msg" class="form-msg kc-msg"></div>
       </div>
@@ -818,7 +823,7 @@
   async function confirmarProducao(btn, id) {
     try {
       await drgSubmit(btn, async () => (await req('POST', `/cobranca/contas/${id}/ambiente`, { ambiente: 'producao', confirmacao: document.getElementById('kp-conf').value })).mensagem,
-        { msg: 'kc-msg', depois: contasCobranca, espera: 1500 });
+        { msg: 'kc-msg', depois: seAberto(contasCobranca), espera: 1500 });
       btn.disabled = true;
     } catch (_) {}
   }
@@ -866,6 +871,72 @@
     } catch (_) {}
   }
 
+  /* ══════════ RÉGUA DE LEMBRETES ══════════ */
+  async function regua() {
+    let r, pv;
+    try { [r, pv] = await Promise.all([req('GET', '/regua'), req('GET', '/regua/previa')]); } catch (e) { return modal('Régua de lembretes', erroCard(e.message)); }
+    K.regua = r;
+    const resp = K.eu && K.eu.responsavel, ed = pode('financeiro');
+    const g = r.regua, c = r.canal;
+    const etapas = g.etapas.map((e, i) => `<div class="kc-etapa" data-i="${i}">
+      <div class="form-row"><div class="form-group"><label>Quando (dias; negativo = antes do vencimento)</label><input class="kr-dias" type="number" value="${e.dias}"></div>
+        <div class="form-group"><label>Assunto</label><input class="kr-assunto" value="${esc(e.assunto)}"></div></div>
+      <div class="form-group"><label>Texto</label><textarea class="kr-texto" rows="4">${esc(e.texto)}</textarea></div><input type="hidden" class="kr-id" value="${esc(e.id)}"></div>`).join('');
+    const prev = (pv.avisos || []).map((a) => `<li><b>${esc(a.empresa)}</b> &lt;${esc(a.para)}&gt; — ${esc(a.assunto)}</li>`).join('');
+    modal('<i class="fa-solid fa-bell"></i> Régua de lembretes', `
+      <div class="kc-aviso" style="${g.ligada ? 'background:#E8F5E9;color:#1B5E20;border-left-color:#2E7D32' : ''}">${g.ligada ? '✓ LIGADA — os lembretes saem todo dia às 9h, um por título e etapa.' : 'Desligada — nada é enviado. Configure o e-mail, mande um teste, confira a prévia e ligue.'}</div>
+      <h4 class="kc-sub">1. E-mail de envio (o do próprio escritório)</h4>
+      ${c ? `<p class="kc-ajuda">Configurado: <b>${esc(c.remetente)}</b> via ${esc(c.host)}:${c.porta} ${c.senhaConfigurada ? '· senha no cofre 🔐' : '· sem senha'}</p>` : '<p class="kc-ajuda">Ainda não configurado.</p>'}
+      ${resp ? `<div class="form-row"><div class="form-group"><label>Servidor SMTP</label><input id="kr-host" value="${esc((c && c.host) || '')}" placeholder="smtp.gmail.com / smtp.office365.com"></div>
+        <div class="form-group"><label>Porta</label><input id="kr-porta" type="number" value="${(c && c.porta) || 587}"></div></div>
+      <div class="form-row"><div class="form-group"><label>Usuário (e-mail)</label><input id="kr-user" value="${esc((c && c.usuario) || '')}"></div>
+        <div class="form-group"><label>🔐 Senha / senha de app</label><input id="kr-senha" type="password" autocomplete="new-password" placeholder="${c && c.senhaConfigurada ? '(mantida — preencha só para trocar)' : ''}"></div></div>
+      <div class="form-row"><div class="form-group"><label>Remetente</label><input id="kr-rem" value="${esc((c && c.remetente) || '')}"></div>
+        <div class="form-group"><label>Nome do remetente</label><input id="kr-nome" value="${esc((c && c.nomeRemetente) || '')}" placeholder="Escritório Modelo"></div></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.salvarCanalRegua(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar e-mail de envio</button></div>` : '<p class="kc-ajuda">Só o responsável configura o e-mail de envio.</p>'}
+      ${ed && c ? `<div class="kc-acoes"><input id="kr-teste" type="email" placeholder="mandar teste para…" style="min-height:40px"><button type="button" class="btn btn-outline" onclick="KCont.testarRegua(this)"><i class="fa-solid fa-paper-plane"></i> Enviar teste</button></div>` : ''}
+      <h4 class="kc-sub">2. Etapas e textos</h4>
+      <p class="kc-ajuda">Variáveis: ${r.variaveis.map((v) => `<code>{${v}}</code>`).join(' ')} — {pagamento} traz o link/boleto/Pix da cobrança.</p>
+      <div id="kr-etapas">${etapas}</div>
+      <div class="form-group"><label>Assinatura ({escritorio})</label><input id="kr-assin" value="${esc(g.assinatura || '')}" placeholder="Escritório Modelo — (11) 4000-0000"></div>
+      <div class="form-group"><label>Cópia de cada lembrete para (opcional)</label><input id="kr-copia" type="email" value="${esc(g.copiaPara || '')}"></div>
+      <h4 class="kc-sub">3. Prévia de hoje (${dBR(pv.hoje)})</h4>
+      ${prev ? `<ul class="kc-previa">${prev}</ul>` : '<p class="kc-ajuda">Ninguém receberia lembrete hoje.</p>'}
+      ${(pv.semEmail || []).length ? `<div class="kc-aviso" style="cursor:pointer" onclick="KCont.fechar();KCont.aba('empresas')" title="Abrir o cadastro das empresas">Sem e-mail no cadastro (não recebem): ${pv.semEmail.map(esc).join(', ')} — clique para completar</div>` : ''}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes">
+        ${ed ? `<button type="button" class="btn ${g.ligada ? 'btn-outline' : 'btn-primary'}" onclick="KCont.salvarRegua(this,${!g.ligada})">${g.ligada ? '⏸ Desligar e salvar' : '▶ Salvar e LIGAR'}</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.salvarRegua(this,${g.ligada})"><i class="fa-solid fa-floppy-disk"></i> Só salvar</button>
+        ${g.ligada ? '<button type="button" class="btn btn-outline" onclick="KCont.rodarRegua(this)"><i class="fa-solid fa-play"></i> Rodar agora</button>' : ''}` : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.historicoRegua()">Histórico</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Fechar</button>
+      </div>`);
+  }
+  async function salvarCanalRegua(btn) {
+    const g = (i) => document.getElementById(i).value;
+    try { await drgSubmit(btn, async () => (await req('PUT', '/regua/canal', { host: g('kr-host'), porta: Number(g('kr-porta')), usuario: g('kr-user'), senha: g('kr-senha'), remetente: g('kr-rem') || g('kr-user'), nomeRemetente: g('kr-nome') })).mensagem, { msg: 'kc-msg', depois: seAberto(regua), espera: 1500 }); } catch (_) {}
+  }
+  async function testarRegua(btn) {
+    try { await drgSubmit(btn, async () => (await req('POST', '/regua/testar', { para: document.getElementById('kr-teste').value })).mensagem, { msg: 'kc-msg' }); } catch (_) {}
+  }
+  async function salvarRegua(btn, ligada) {
+    const etapas = [...document.querySelectorAll('#kr-etapas .kc-etapa')].map((d) => ({ id: d.querySelector('.kr-id').value, dias: Number(d.querySelector('.kr-dias').value),
+      assunto: d.querySelector('.kr-assunto').value, texto: d.querySelector('.kr-texto').value }));
+    if (ligada && !(K.regua && K.regua.regua.ligada) && !(await drgConfirmar('Ligar a régua? A partir de hoje, às 9h, os clientes da prévia recebem lembretes por e-mail.', { ok: 'Ligar' }))) return;
+    try { await drgSubmit(btn, async () => (await req('PUT', '/regua', { ligada, etapas, assinatura: document.getElementById('kr-assin').value, copiaPara: document.getElementById('kr-copia').value })).mensagem, { msg: 'kc-msg', depois: seAberto(regua), espera: 1500 }); } catch (_) {}
+  }
+  async function rodarRegua(btn) {
+    if (!(await drgConfirmar('Enviar agora os lembretes da prévia de hoje?', { ok: 'Enviar' }))) return;
+    try { await drgSubmit(btn, async () => (await req('POST', '/regua/rodar', {})).mensagem, { msg: 'kc-msg' }); } catch (_) {}
+  }
+  async function historicoRegua() {
+    let r; try { r = await req('GET', '/regua/historico'); } catch (e) { return drgMsg('kc-msg', 'erro', e.message); }
+    const lin = (r.envios || []).map((e) => `<tr><td>${dBR(e.criado_em)}</td><td>${esc(e.para)}</td><td>${esc(e.assunto)}</td>
+      <td>${e.status === 'enviado' ? '<span class="kc-badge">enviado</span>' : `<span class="kc-badge off">${esc(e.status)}</span>${e.erro ? `<br><small>${esc(e.erro)}</small>` : ''}`}</td></tr>`).join('');
+    modal('📣 Histórico da régua', `${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Data</th><th>Para</th><th>Assunto</th><th>Situação</th></tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nenhum lembrete enviado ainda.</div>'}
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.regua()">Voltar</button></div>`);
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
@@ -875,6 +946,7 @@
     filtrarFin, baixar, salvarBaixa, motivo, salvarMotivo, lancamento, salvarLancamento, configFin, salvarConfigFin, exportar,
     cobrar, copiar, verCobranca, emitirLote, sincronizar, contasCobranca, novaConta, camposConta, salvarConta, testarConta, acaoConta, ambienteConta, confirmarProducao,
     remessa, retorno, arquivos, baixarArquivo,
+    regua, salvarCanalRegua, testarRegua, salvarRegua, rodarRegua, historicoRegua,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
   };
   const showOriginal = window.showSection;

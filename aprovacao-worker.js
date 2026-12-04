@@ -962,6 +962,170 @@ function _pinFraco(emp, pin){
   if (n.length === 8 && [n.slice(6, 8) + n.slice(4, 6), n.slice(4, 6) + n.slice(6, 8), n.slice(0, 4)].includes(pin)) return 'Não use a sua data de nascimento.';
   return '';
 }
+// ── 🔑 PIN PROVISÓRIO gerado por supervisor/gestor (dono 04/12/2026: "o supervisor pode criar outro
+// provisório"). Aleatório, mostrado UMA vez a quem gerou; no login o app obriga a criar o próprio. ──
+async function _staffDoToken(auth, token){
+  if (!auth.tenantId) return fsFindUser(auth.uid, token);
+  const res = await fetch(FS_BASE + '/tenants/' + auth.tenantId + ':runQuery', { method:'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'users' }],
+      where: { fieldFilter: { field: { fieldPath: 'firebaseUid' }, op: 'EQUAL', value: { stringValue: auth.uid } } }, limit: 1 } }) });
+  if (!res.ok) return null;
+  for (const row of ((await res.json()) || [])) if (row.document) return fromFsFields(row.document.fields || {});
+  return null;
+}
+async function handlePinProvisorio(auth, body, token){
+  if (!auth.role || auth.role === 'colaborador') return { ok:false, erro:'só supervisor ou gestor gera PIN provisório' };
+  const u = await _staffDoToken(auth, token);
+  if (!u || u.active === false) return { ok:false, erro:'usuário não encontrado' };
+  const empId = String(body.empId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const caminho = (auth.tenantId ? 'tenants/' + auth.tenantId + '/' : '') + 'employees/' + empId;
+  const emp = empId && await fsGetDoc(caminho, token);
+  if (!emp) return { ok:false, erro:'colaborador não encontrado' };
+  const escopo = Array.isArray(u.postosResponsavel) ? u.postosResponsavel.filter(Boolean) : [];
+  if (u.role !== 'master' && escopo.length && !escopo.includes(emp.posto))
+    return { ok:false, erro:'este colaborador não é de um posto sob a sua responsabilidade' };
+  let pin = '';
+  for (let k = 0; k < 50 && (!pin || _pinFraco(emp, pin)); k++) {
+    const r = crypto.getRandomValues(new Uint32Array(1))[0] % 10000; pin = String(r).padStart(4, '0');
+  }
+  await fsUpdate(caminho, { pinHash: await hashPassword(pin), pin: null, pinProvisorio: true,
+    pinProvisorioEm: new Date().toISOString(), pinProvisorioPor: u.username || u.nome || '' }, token);
+  return { ok:true, pin, nome: emp.nome || '' };
+}
+
+// ── 👆 DIGITAL / ROSTO NO CELULAR (WebAuthn, dono 04/12/2026) #ponto-bio ──
+// O celular cria um par de chaves que SÓ a digital/rosto do dono libera (userVerification
+// 'required'). Guardamos a chave PÚBLICA em emp.bioCreds e conferimos aqui cada assinatura:
+// desafio de uso único (KV, 5 min), origem do app, hash do rpId, flags UP+UV e o contador
+// anti-clonagem. Serve para ENTRAR e para ASSINAR documentos. O PIN continua como reserva.
+const BIO_RPID = 'zett-romao.github.io';
+const BIO_ORIGENS = ['https://zett-romao.github.io'];
+const _u8 = (s) => new TextEncoder().encode(s);
+async function _sha256b(bytes){ return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)); }
+function _derParaRaw(der){   // assinatura ECDSA DER → r||s (64 bytes), formato do WebCrypto
+  let i = 2; if (der[1] & 0x80) i += der[1] & 0x7f;
+  const ler = () => { i++; const n = der[i++]; let v = der.slice(i, i + n); i += n; while (v.length > 32 && v[0] === 0) v = v.slice(1); const o = new Uint8Array(32); o.set(v, 32 - v.length); return o; };
+  const r = ler(), s = ler(); const out = new Uint8Array(64); out.set(r, 0); out.set(s, 32); return out;
+}
+async function _bioDesafio(env, dados){
+  if (!env.RATELIMIT) throw new Error('Digital/rosto indisponível: o KV RATELIMIT não está vinculado ao Worker.');
+  const ch = bytesToB64url(crypto.getRandomValues(new Uint8Array(32)));
+  await env.RATELIMIT.put('bio:ch:' + ch, JSON.stringify(dados), { expirationTtl: 300 });
+  return ch;
+}
+async function _bioPegarDesafio(env, ch){
+  if (!env.RATELIMIT || !ch) return null;
+  const k = 'bio:ch:' + String(ch).replace(/[^A-Za-z0-9_-]/g, '');
+  let d = null; try { d = JSON.parse(await env.RATELIMIT.get(k) || 'null'); } catch (_) {}
+  if (d) { try { await env.RATELIMIT.delete(k); } catch (_) {} }   // uso único
+  return d;
+}
+function _bioClientData(b64, tipo, ch){
+  let cd = null; try { cd = JSON.parse(new TextDecoder().decode(b64ToBytes(b64))); } catch (_) {}
+  if (!cd || cd.type !== tipo) return 'resposta do celular inválida';
+  if (cd.challenge !== ch) return 'desafio não confere';
+  if (!BIO_ORIGENS.includes(cd.origin)) return 'origem não autorizada';
+  return '';
+}
+async function _bioConfere(cred, a, ch){
+  const err = _bioClientData(a.clientDataJSON, 'webauthn.get', ch); if (err) return { ok:false, erro:err };
+  const ad = b64ToBytes(a.authenticatorData), cdj = b64ToBytes(a.clientDataJSON), sig = b64ToBytes(a.signature);
+  const rp = await _sha256b(_u8(BIO_RPID));
+  if (ad.length < 37 || !rp.every((x, k) => x === ad[k])) return { ok:false, erro:'aparelho de outro site' };
+  if (!(ad[32] & 0x01) || !(ad[32] & 0x04)) return { ok:false, erro:'a digital/rosto não foi confirmada' };
+  const count = ((ad[33] << 24) >>> 0) + (ad[34] << 16) + (ad[35] << 8) + ad[36];
+  const dados = new Uint8Array(ad.length + 32); dados.set(ad, 0); dados.set(await _sha256b(cdj), ad.length);
+  let valido = false;
+  try {
+    if (Number(cred.alg) === -7) {
+      const k = await crypto.subtle.importKey('spki', b64ToBytes(cred.pk), { name:'ECDSA', namedCurve:'P-256' }, false, ['verify']);
+      valido = await crypto.subtle.verify({ name:'ECDSA', hash:'SHA-256' }, k, _derParaRaw(sig), dados);
+    } else if (Number(cred.alg) === -257) {
+      const k = await crypto.subtle.importKey('spki', b64ToBytes(cred.pk), { name:'RSASSA-PKCS1-v1_5', hash:'SHA-256' }, false, ['verify']);
+      valido = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', k, sig, dados);
+    }
+  } catch (_) { valido = false; }
+  if (!valido) return { ok:false, erro:'assinatura do aparelho não confere' };
+  if (count > 0 && Number(cred.cnt || 0) > 0 && count <= Number(cred.cnt)) return { ok:false, erro:'aparelho clonado? contador voltou — cadastre de novo' };
+  return { ok:true, count };
+}
+async function _bioGravarContador(caminho, emp, credId, count, token){
+  const lst = (emp.bioCreds || []).map(c => c.id === credId ? Object.assign({}, c, { cnt: count, usadoEm: new Date().toISOString() }) : c);
+  try { await fsUpdate(caminho, { bioCreds: lst }, token); } catch (_) {}
+}
+// Rotas PÚBLICAS de login por digital/rosto.
+async function handleBioPublico(rota, body, token, env){
+  const matInput = String(body.matricula || '').trim();
+  if (!matInput) return { ok:false, erro:'informe a matrícula' };
+  const rlK = 'bio:' + matInput;
+  if (await rlBlocked(env, rlK)) return { ok:false, erro: RL_MSG };
+  const ach = await _pontoAcharEmp(matInput, body, token);
+  if (ach.erro) return { ok:false, erro: ach.erro };
+  const { emp, tenantId } = ach;
+  const creds = Array.isArray(emp.bioCreds) ? emp.bioCreds : [];
+  if (!creds.length) return { ok:false, semBio:true, erro:'digital/rosto ainda não ativada — entre com o PIN e ative no 🔐' };
+  if (rota === 'login-opcoes') {
+    const ch = await _bioDesafio(env, { tipo:'login', emp: emp.id, t: tenantId });
+    return { ok:true, challenge: ch, rpId: BIO_RPID, allow: creds.map(c => c.id) };
+  }
+  if (rota === 'login') {
+    const d = await _bioPegarDesafio(env, body.challenge);
+    if (!d || d.tipo !== 'login' || d.emp !== emp.id || (d.t || '') !== tenantId) return { ok:false, erro:'tempo esgotado — toque de novo em "Entrar com digital/rosto"' };
+    const cred = creds.find(c => c.id === body.credId);
+    if (!cred) return { ok:false, erro:'este celular não está cadastrado para você' };
+    const v = await _bioConfere(cred, body, body.challenge);
+    if (!v.ok) { await rlFail(env, rlK); return { ok:false, erro: v.erro }; }
+    await rlClear(env, rlK);
+    await _bioGravarContador((tenantId ? 'tenants/' + tenantId + '/' : '') + 'employees/' + emp.id, emp, cred.id, v.count, token);
+    return _pontoSessao(emp, tenantId, env, { trocarPin: false, temBio: true, viaBio: true });
+  }
+  return { ok:false, erro:'rota desconhecida' };
+}
+// Rotas do colaborador LOGADO: ativar neste celular, conferir para assinar, remover.
+async function handleBioLogado(rota, auth, body, token, env){
+  if (auth.role !== 'colaborador') return { ok:false, erro:'só o próprio colaborador, pelo app do ponto' };
+  const caminho = _empPath(auth);
+  const emp = await fsGetDoc(caminho, token);
+  if (!emp) return { ok:false, erro:'colaborador não encontrado' };
+  const creds = Array.isArray(emp.bioCreds) ? emp.bioCreds : [];
+  if (rota === 'registrar-opcoes') {
+    const ch = await _bioDesafio(env, { tipo:'reg', emp: auth.uid, t: auth.tenantId || '' });
+    return { ok:true, challenge: ch, rpId: BIO_RPID, userId: bytesToB64url(_u8(auth.uid)), userName: String(emp.registro || auth.uid), displayName: emp.nome || 'Colaborador', exclude: creds.map(c => c.id) };
+  }
+  if (rota === 'registrar') {
+    const d = await _bioPegarDesafio(env, body.challenge);
+    if (!d || d.tipo !== 'reg' || d.emp !== auth.uid) return { ok:false, erro:'tempo esgotado — tente ativar de novo' };
+    const err = _bioClientData(body.clientDataJSON, 'webauthn.create', body.challenge); if (err) return { ok:false, erro: err };
+    const alg = Number(body.alg); if (alg !== -7 && alg !== -257) return { ok:false, erro:'este celular usa um tipo de chave não suportado' };
+    const id = String(body.credId || '').replace(/[^A-Za-z0-9_-]/g, ''); const pk = String(body.publicKey || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!id || pk.length < 60) return { ok:false, erro:'resposta do celular incompleta' };
+    const lst = creds.filter(c => c.id !== id).slice(-4).concat([{ id, pk, alg, cnt: 0, aparelho: String(body.aparelho || '').slice(0, 80), criadoEm: new Date().toISOString() }]);
+    await fsUpdate(caminho, { bioCreds: lst }, token);
+    return { ok:true, total: lst.length };
+  }
+  if (rota === 'opcoes') {
+    if (!creds.length) return { ok:false, semBio:true, erro:'digital/rosto não ativada neste cadastro' };
+    const ch = await _bioDesafio(env, { tipo:'conf', emp: auth.uid, t: auth.tenantId || '' });
+    return { ok:true, challenge: ch, rpId: BIO_RPID, allow: creds.map(c => c.id) };
+  }
+  if (rota === 'conferir') {
+    const d = await _bioPegarDesafio(env, body.challenge);
+    if (!d || d.tipo !== 'conf' || d.emp !== auth.uid) return { ok:false, erro:'tempo esgotado — tente de novo' };
+    const cred = creds.find(c => c.id === body.credId);
+    if (!cred) return { ok:false, erro:'este celular não está cadastrado para você' };
+    const v = await _bioConfere(cred, body, body.challenge);
+    if (!v.ok) return { ok:false, erro: v.erro };
+    await _bioGravarContador(caminho, emp, cred.id, v.count, token);
+    return { ok:true };
+  }
+  if (rota === 'remover') {
+    await fsUpdate(caminho, { bioCreds: creds.filter(c => c.id !== String(body.credId || '')) }, token);
+    return { ok:true };
+  }
+  return { ok:false, erro:'rota desconhecida' };
+}
+
 function _empPath(auth){ return (auth.tenantId ? 'tenants/' + auth.tenantId + '/' : '') + 'employees/' + auth.uid; }
 async function handlePontoPin(rota, auth, body, token, env){
   if (auth.role !== 'colaborador') return { ok:false, erro:'só o próprio colaborador, pelo app do ponto' };
@@ -977,18 +1141,14 @@ async function handlePontoPin(rota, auth, body, token, env){
   if (rota === 'trocar') {
     const novo = String(body.pinNovo || '').trim();
     const fraco = _pinFraco(emp, novo); if (fraco) return { ok:false, erro: fraco };
-    await fsUpdate(caminho, { pinHash: await hashPassword(novo), pin: null, pinTrocadoEm: new Date().toISOString() }, token);
+    await fsUpdate(caminho, { pinHash: await hashPassword(novo), pin: null, pinProvisorio: false, pinTrocadoEm: new Date().toISOString() }, token);
     return { ok:true };
   }
   return { ok:false, erro:'rota de PIN desconhecida' };
 }
 
-async function handlePontoLogin(body, token, env){
-  const matInput = String(body.matricula || '').trim();
-  const pinInput = String(body.pin || '').trim();
-  if (!matInput || !pinInput) return { ok:false, erro:'informe matrícula e PIN' };
-  if (await rlBlocked(env, 'pin:' + matInput)) return { ok:false, erro: RL_MSG };   // #rate-limit
-
+// Acha o colaborador pela matrícula (raiz ou tenant) e barra inativo/isento. #pin-proprio #ponto-bio
+async function _pontoAcharEmp(matInput, body, token){
   // MT-3: tenant da URL do ponto.html (?tenant=). Vazio = raiz/legado. #multitenant
   const tenantId = String(body.tenantId || '').replace(/[^a-zA-Z0-9]/g, '');
   const findEmp = (fsValue) => tenantId
@@ -1003,34 +1163,26 @@ async function handlePontoLogin(body, token, env){
   if (!emp) {
     emp = await findEmp({ stringValue: matInput });
   }
-  if (!emp) return { ok:false, erro:'matrícula não encontrada' };
+  if (!emp) return { erro:'matrícula não encontrada' };
 
   if ((emp.status || 'ativo') === 'inativo')
-    return { ok:false, erro:'colaborador inativo — procure o gestor' };
+    return { erro:'colaborador inativo — procure o gestor' };
 
   // Isento de controle de jornada (CLT Art. 62) não bate ponto.
   if (emp.isentoPonto)
-    return { ok:false, erro:'seu cargo é isento de controle de ponto — não precisa registrar batidas' };
+    return { erro:'seu cargo é isento de controle de ponto — não precisa registrar batidas' };
 
-  // PIN: o próprio (hash) → o antigo do cadastro (texto puro, migra agora) → 4 últimos do CPF (provisório). #pin-proprio
-  const conf = await _pinConfere(emp, pinInput);
-  if (!conf.ok) {
-    await rlFail(env, 'pin:' + matInput);   // #rate-limit
-    return { ok:false, erro: conf.padrao ? 'PIN incorreto. Se ainda não criou o seu, use os 4 últimos dígitos do CPF.' : 'PIN incorreto. Esqueceu? Peça ao gestor para zerar o seu PIN.' };
-  }
-  await rlClear(env, 'pin:' + matInput);    // acertou → zera o contador
-  if (conf.legado) {
-    try { await fsUpdate((tenantId ? 'tenants/' + tenantId + '/' : '') + 'employees/' + emp.id,
-      { pinHash: await hashPassword(pinInput), pin: null, pinTrocadoEm: new Date().toISOString() }, token); } catch (_) {}
-  }
-
+  return { emp, tenantId };
+}
+// Sessão do colaborador (custom token + dados do app) — a MESMA para PIN e para digital/rosto.
+async function _pontoSessao(emp, tenantId, env, extra){
   // uid estável = id do doc do employee. Claim empId pra S3-C usar nas regras.
   // MT-3: carimba tenantId quando o login veio sob um tenant (regra meuTenant). #multitenant
   const _claims = { role: 'colaborador', empId: emp.id, drg: true };
   if (tenantId) _claims.tenantId = tenantId;
   const customToken = await mintCustomToken(emp.id, _claims, env);
 
-  return { ok:true, customToken, trocarPin: !!conf.padrao, emp: {
+  return { ok:true, customToken, ...(extra || {}), emp: {
     id:          emp.id,
     nome:        emp.nome || '',
     registro:    emp.registro,
@@ -1060,6 +1212,30 @@ async function handlePontoLogin(body, token, env){
     alternadaPrimeiraFolga:  emp.alternadaPrimeiraFolga || '',
     dataAdmissao:            emp.dataAdmissao || '',
   } };
+}
+async function handlePontoLogin(body, token, env){
+  const matInput = String(body.matricula || '').trim();
+  const pinInput = String(body.pin || '').trim();
+  if (!matInput || !pinInput) return { ok:false, erro:'informe matrícula e PIN' };
+  if (await rlBlocked(env, 'pin:' + matInput)) return { ok:false, erro: RL_MSG };   // #rate-limit
+  const ach = await _pontoAcharEmp(matInput, body, token);
+  if (ach.erro) return { ok:false, erro: ach.erro };
+  const { emp, tenantId } = ach;
+
+  // PIN: o próprio (hash) → o antigo do cadastro (texto puro, migra agora) → 4 últimos do CPF (provisório). #pin-proprio
+  const conf = await _pinConfere(emp, pinInput);
+  if (!conf.ok) {
+    await rlFail(env, 'pin:' + matInput);   // #rate-limit
+    return { ok:false, erro: conf.padrao ? 'PIN incorreto. Se ainda não criou o seu, use os 4 últimos dígitos do CPF.' : 'PIN incorreto. Esqueceu? Peça ao supervisor um PIN provisório.' };
+  }
+  await rlClear(env, 'pin:' + matInput);    // acertou → zera o contador
+  if (conf.legado) {
+    try { await fsUpdate((tenantId ? 'tenants/' + tenantId + '/' : '') + 'employees/' + emp.id,
+      { pinHash: await hashPassword(pinInput), pin: null, pinTrocadoEm: new Date().toISOString() }, token); } catch (_) {}
+  }
+
+  // Provisório (gerado pelo supervisor/gestor) ou final do CPF → o app pede para criar o próprio.
+  return _pontoSessao(emp, tenantId, env, { trocarPin: !!(conf.padrao || emp.pinProvisorio), temBio: Array.isArray(emp.bioCreds) && emp.bioCreds.length > 0 });
 }
 
 // ── Login (rota pública) ─────────────────────────────────────
@@ -1944,6 +2120,9 @@ export default {
         const t = await getAccessToken(env);
         return json(await handleLogin(body, t, env), 200, origin);
       }
+      if (url.pathname === '/ponto-bio/login-opcoes' || url.pathname === '/ponto-bio/login') {   // #ponto-bio (pública)
+        return json(await handleBioPublico(url.pathname.slice(11), body, await getAccessToken(env), env), 200, origin);
+      }
       if (url.pathname === '/ponto-login') {
         const t = await getAccessToken(env);
         return json(await handlePontoLogin(body, t, env), 200, origin);
@@ -1981,6 +2160,8 @@ export default {
       if (url.pathname === '/faturamento/enviar') return json(await handleFatEnviar(auth, body, token, env), 200, origin);
       if (url.pathname === '/faturamento/previa') return json(await handleFatPrevia(auth, body, token, env), 200, origin);
       if (url.pathname === '/faturamento/lista')  return json(await handleFatLista(auth, body, token, env), 200, origin);
+      if (url.pathname === '/ponto-pin/provisorio') return json(await handlePinProvisorio(auth, body, token), 200, origin);   // #pin-proprio
+      if (url.pathname.startsWith('/ponto-bio/')) return json(await handleBioLogado(url.pathname.slice(11), auth, body, token, env), 200, origin);   // #ponto-bio
       if (url.pathname === '/ponto-pin/trocar' || url.pathname === '/ponto-pin/conferir')   // #pin-proprio
         return json(await handlePontoPin(url.pathname.slice(11), auth, body, token, env), 200, origin);
       if (url.pathname === '/suporte/config')      return json(await handleSuporteConfig(auth, body, token), 200, origin);   // #central-ajuda

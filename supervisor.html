@@ -1448,6 +1448,27 @@ async function confirmarRecusa(){
   }
 }
 
+// ─── 🔑 PIN PROVISÓRIO (#pin-proprio) ───────────────────────────────────────
+async function gerarPinProvisorio(btn, empId){
+  const res = document.getElementById('pin-prov-res');
+  const orig = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Gerando... aguarde';
+  try{
+    const fu = firebase.auth().currentUser; if(!fu) throw new Error('Sessão expirada — entre de novo.');
+    const r = await fetch(APROVACAO_WORKER + '/ponto-pin/provisorio', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ idToken: await fu.getIdToken(), empId }) });
+    const j = await r.json().catch(()=>({}));
+    if(/rota desconhecida/i.test(String(j.error||''))) throw new Error('O PIN provisório ainda está sendo ativado no servidor.');
+    if(!r.ok || !j.ok) throw new Error(j.erro || j.error || ('Erro ' + r.status));
+    res.innerHTML = `<div style="background:#E8F5E9;border:1px solid #A5D6A7;border-radius:8px;padding:10px;text-align:center;color:#1B5E20">
+      ✓ PIN provisório de <b>${String(j.nome||'').replace(/</g,'&lt;')}</b>:<div style="font-size:30px;font-weight:800;letter-spacing:8px;font-family:monospace;margin:4px 0">${j.pin}</div>
+      Passe para ele agora — este número <b>não aparece de novo</b>. Ao entrar, o app pede um PIN novo.</div>`;
+    btn.textContent = 'PIN gerado ✓';
+  }catch(e){
+    res.innerHTML = `<span style="color:#C62828;font-weight:600">⚠ ${String(e.message||e).replace(/</g,'&lt;')}</span>`;
+    btn.disabled = false; btn.textContent = orig;
+  }
+}
+
 // ─── BUSCA POR MATRICULA ───────────────────────────────────────────────────
 function buscarPorMatricula(){
   const q = (document.getElementById('search-input').value||'').trim();
@@ -1473,6 +1494,12 @@ function buscarPorMatricula(){
       Matricula ${emp.registro?String(emp.registro).padStart(4,'0'):'—'} · ${emp.cargo||'—'}<br>
       ${_rotPosto} ${emp.posto||'—'} · ${emp.status==='ativo'?'Ativo':emp.status||'—'}
     </div>
+  </div>`;
+  // 🔑 PIN provisório: o colaborador esqueceu o PIN → o supervisor gera um aqui, na hora. #pin-proprio
+  html += `<div class="busca-ajuste">
+    <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:7px">🔑 Esqueceu o PIN do app?</div>
+    <button class="search-btn" style="width:100%;min-height:42px" onclick="gerarPinProvisorio(this,'${emp.id}')">Gerar PIN provisório</button>
+    <div id="pin-prov-res" style="font-size:12px;color:#64748b;margin-top:6px;line-height:1.45">Gera 4 números que valem uma vez: ele entra com eles e o app pede para criar um PIN novo.</div>
   </div>`;
   // Ajuste de QUALQUER dia, mesmo sem pedido pendente — é o que evita ter que abrir a
   // folha de ponto no gestor pra consertar uma batida. #ajuste-dia-supervisor

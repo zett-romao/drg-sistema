@@ -33,7 +33,7 @@ const K = new Function('verifyPassword', 'timingSafeEqual', w.slice(ini, fim) + 
   checa(K._pinFraco(cpf, '4826') === '', 'aceita um PIN bom');
 
   // Worker: login devolve trocarPin, rotas novas, migração no login, sem pin em texto puro.
-  checa(/trocarPin: !!conf\.padrao/.test(w), 'login avisa o app quando ainda é o PIN provisório');
+  checa(/trocarPin: !!\(conf\.padrao \|\| emp\.pinProvisorio\)/.test(w), 'login avisa o app quando ainda é o PIN provisório (CPF ou gerado pelo supervisor)');
   checa(/\/ponto-pin\/trocar' \|\| url\.pathname === '\/ponto-pin\/conferir'/.test(w), 'rotas /ponto-pin/trocar e /ponto-pin/conferir');
   checa(/if \(conf\.legado\)[\s\S]{0,200}pinHash: await hashPassword\(pinInput\), pin: null/.test(w), 'PIN antigo vira hash no 1º login certo (e o texto puro é apagado)');
   checa(/if \(auth\.role !== 'colaborador'\)/.test(w), 'só o próprio colaborador troca/confere');

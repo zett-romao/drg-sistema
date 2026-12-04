@@ -76,3 +76,6 @@ jobs:
       # PIN próprio do colaborador: conferência, PIN fraco, migração do antigo. #pin-proprio
       - name: PIN do colaborador (teste-pin.js)
         run: node teste-pin.js
+      # Digital/rosto (WebAuthn) com chaves reais + PIN provisório. #ponto-bio
+      - name: Digital/rosto e PIN provisório (teste-bio.js)
+        run: node teste-bio.js

@@ -259,6 +259,7 @@
     </div>
     <div class="error-msg" id="login-erro"></div>
     <button class="btn-login" id="btn-entrar" onclick="doLogin()">Entrar</button>
+    <button class="btn-login" id="btn-entrar-bio" onclick="doLoginBio()" style="display:none;background:#fff;color:#1565C0;border:2px solid #1565C0;margin-top:8px">👆 Entrar com digital / rosto</button>
     <p class="hint-msg">No <strong>primeiro acesso</strong>, o PIN são os <strong>4 últimos dígitos do seu CPF</strong> — depois o app pede para você criar o seu.<br>Esqueceu o PIN? Peça ao gestor para zerar.</p>
   </div>
 </div>
@@ -726,6 +727,50 @@ function toast(msg, type='') {
 }
 
 // ─── LOGIN ────────────────────────────────────────────────────────────────────
+// Sessão aberta (PIN ou digital/rosto): grava a sessão e abre a home. #ponto-bio
+async function _pontoEntrarComDados(data, pin) {
+    // Entra no Firebase Auth com o token devolvido pelo servidor (sessão real).
+    await firebase.auth().signInWithCustomToken(data.customToken);
+
+    // Salva sessão com os dados que o servidor devolveu (sem PIN, sem hash).
+    // Inclui horários e info de escala — necessario pra TRAVA de disciplina
+    // de horario (5min tolerancia) e deteccao de dia de folga funcionarem.
+    currentEmp = data.emp;
+    _carregarRotuloPosto();   // #ramo-atividade
+    localStorage.setItem('drg_ponto_emp', JSON.stringify({
+      id:          data.emp.id,
+      nome:        data.emp.nome,
+      registro:    data.emp.registro,
+      cpf:         data.emp.cpf,
+      cargo:       data.emp.cargo,
+      posto:       data.emp.posto,
+      foto:        data.emp.foto || '',
+      semRefeicao: !!data.emp.semRefeicao,
+      permiteSemIntervalo: !!data.emp.permiteSemIntervalo,  // botão "Trabalhei sem intervalo hoje" #sem-intervalo-optin
+      _v: 4,  // versao da sessao — bump quando adicionar campos novos pra forcar relogin
+      // Horarios + escala (TRAVA)
+      escala:                  data.emp.escala || '',
+      horarioEntrada:          data.emp.horarioEntrada || '',
+      horarioSaida:            data.emp.horarioSaida   || '',
+      horarioRefIni:           data.emp.horarioRefIni  || '',
+      horarioRefFim:           data.emp.horarioRefFim  || '',
+      turnoNoturno:            !!data.emp.turnoNoturno,
+      overridesHorario:        data.emp.overridesHorario || [],
+      historicoEscalas:        data.emp.historicoEscalas || [],
+      // Períodos de mudança (troca de turno/escala) — usados na paridade do 12x36,
+      // MESMA regra do gestor (motor único). Vem do Worker /ponto-login. #troca-turno-12x36
+      historicoLotacao:        data.emp.historicoLotacao || [],
+      ciclo12x36Inicio:        data.emp.ciclo12x36Inicio || '',
+      alternadaPrimeiraFolga:  data.emp.alternadaPrimeiraFolga || '',
+      dataAdmissao:            data.emp.dataAdmissao || ''
+    }));
+
+    await carregarHome();
+    if (data.trocarPin) setTimeout(() => _pinAbrirTroca(true, pin), 600);   // ainda no PIN provisório (CPF) #pin-proprio
+    _bioAtualizarUI();
+    if (!data.trocarPin && !data.temBio) setTimeout(_bioOferecer, 900);   // convida a ativar a digital
+}
+
 async function doLogin() {
   const mat  = document.getElementById('login-mat').value.trim();
   const pin  = document.getElementById('login-pin').value.trim();
@@ -767,44 +812,7 @@ async function doLogin() {
       return;
     }
 
-    // Entra no Firebase Auth com o token devolvido pelo servidor (sessão real).
-    await firebase.auth().signInWithCustomToken(data.customToken);
-
-    // Salva sessão com os dados que o servidor devolveu (sem PIN, sem hash).
-    // Inclui horários e info de escala — necessario pra TRAVA de disciplina
-    // de horario (5min tolerancia) e deteccao de dia de folga funcionarem.
-    currentEmp = data.emp;
-    _carregarRotuloPosto();   // #ramo-atividade
-    localStorage.setItem('drg_ponto_emp', JSON.stringify({
-      id:          data.emp.id,
-      nome:        data.emp.nome,
-      registro:    data.emp.registro,
-      cpf:         data.emp.cpf,
-      cargo:       data.emp.cargo,
-      posto:       data.emp.posto,
-      foto:        data.emp.foto || '',
-      semRefeicao: !!data.emp.semRefeicao,
-      permiteSemIntervalo: !!data.emp.permiteSemIntervalo,  // botão "Trabalhei sem intervalo hoje" #sem-intervalo-optin
-      _v: 4,  // versao da sessao — bump quando adicionar campos novos pra forcar relogin
-      // Horarios + escala (TRAVA)
-      escala:                  data.emp.escala || '',
-      horarioEntrada:          data.emp.horarioEntrada || '',
-      horarioSaida:            data.emp.horarioSaida   || '',
-      horarioRefIni:           data.emp.horarioRefIni  || '',
-      horarioRefFim:           data.emp.horarioRefFim  || '',
-      turnoNoturno:            !!data.emp.turnoNoturno,
-      overridesHorario:        data.emp.overridesHorario || [],
-      historicoEscalas:        data.emp.historicoEscalas || [],
-      // Períodos de mudança (troca de turno/escala) — usados na paridade do 12x36,
-      // MESMA regra do gestor (motor único). Vem do Worker /ponto-login. #troca-turno-12x36
-      historicoLotacao:        data.emp.historicoLotacao || [],
-      ciclo12x36Inicio:        data.emp.ciclo12x36Inicio || '',
-      alternadaPrimeiraFolga:  data.emp.alternadaPrimeiraFolga || '',
-      dataAdmissao:            data.emp.dataAdmissao || ''
-    }));
-
-    await carregarHome();
-    if (data.trocarPin) setTimeout(() => _pinAbrirTroca(true, pin), 600);   // ainda no PIN provisório (CPF) #pin-proprio
+    await _pontoEntrarComDados(data, pin);
 
   } catch (e) {
     console.error('Erro no login:', e);
@@ -3702,15 +3710,22 @@ async function _gerarFingerprint(){
   return _sha256(parts);
 }
 
-async function confirmarAssinatura(){
+async function confirmarAssinatura(modo){
   const pinInput = document.getElementById('pin-assinatura-input');
   const erro = document.getElementById('pin-assinatura-erro');
-  const pin = (pinInput.value||'').trim();
+  let pin = (pinInput.value||'').trim();
+  const cpfClean = (currentEmp?.cpf || '').replace(/\D/g,'');
+  if(modo === 'bio'){
+    // 👆 assinatura pela digital/rosto: o servidor confere a chave do aparelho. A prova gravada usa o
+    // id da chave no lugar do PIN (pinHash = SHA-256("bio:<credId>|cpf")). #ponto-bio
+    erro.style.display = 'none';
+    try{ pin = 'bio:' + await _bioConferirAssinatura(); }
+    catch(e){ erro.textContent = e.message || 'Não deu para confirmar a digital/rosto.'; erro.style.display = 'block'; return; }
+  } else {
   if(!/^\d{4}$/.test(pin)){
     erro.textContent = 'PIN deve ter 4 dígitos.';
     erro.style.display = 'block'; return;
   }
-  const cpfClean = (currentEmp?.cpf || '').replace(/\D/g,'');
   // O PIN é conferido NO SERVIDOR (PIN próprio com hash, rate-limit). Antes era comparado aqui no
   // celular com o final do CPF. Servidor ainda sem a rota nova → regra antiga, só nesse caso. #pin-proprio
   try{
@@ -3719,6 +3734,7 @@ async function confirmarAssinatura(){
     if(!e.semRota){ erro.textContent = e.message || 'Não consegui conferir o PIN — verifique a internet.'; erro.style.display = 'block'; return; }
     if(pin !== cpfClean.slice(-4)){ erro.textContent = 'PIN incorreto. Use os 4 últimos dígitos do seu CPF.'; erro.style.display = 'block'; return; }
   }
+  }   // fim do modo PIN
   const btn = document.getElementById('btn-confirmar-assinatura');
   btn.disabled = true; btn.textContent = 'Assinando...';
   try{
@@ -4126,6 +4142,100 @@ async function _pinReq(rota, corpo){
   if(!r.ok || j.ok === false) throw new Error(j.erro || j.error || ('Erro ' + r.status));
   return j;
 }
+// ── 👆 DIGITAL / ROSTO (WebAuthn) #ponto-bio ──────────────────────────────────────────────
+// A chave fica no CELULAR e só a digital/rosto do dono a libera; o servidor confere cada uso.
+// localStorage kronos_bio = { mat, tenant, credId } = este celular está ativado para esta matrícula.
+const _APROV = 'https://drg-aprovacao.zett-romao.workers.dev';
+const _b64e = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const _b64d = (s) => Uint8Array.from(atob(String(s).replace(/-/g,'+').replace(/_/g,'/') + '==='.slice((String(s).length + 3) % 4)), c => c.charCodeAt(0));
+function _bioLocal(){ try{ return JSON.parse(localStorage.getItem('kronos_bio') || 'null'); }catch(_){ return null; } }
+async function _bioSuportado(){
+  try{ return !!(window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); }catch(_){ return false; }
+}
+async function _bioAtualizarUI(){
+  const ok = await _bioSuportado(); const b = _bioLocal();
+  const lg = document.getElementById('btn-entrar-bio'); if(lg) lg.style.display = (ok && b && b.mat && (b.tenant||'') === (_tenantId||'')) ? '' : 'none';
+  const as = document.getElementById('btn-assinar-bio'); if(as) as.style.display = (ok && b && currentEmp && String(b.mat) === String(currentEmp.registro)) ? '' : 'none';
+}
+async function _bioPost(rota, corpo, publico){
+  const body = Object.assign({}, corpo || {});
+  if(!publico){ const fu = firebase.auth().currentUser; if(!fu) throw new Error('Sessão expirada — saia e entre de novo.'); body.idToken = await fu.getIdToken(); }
+  const r = await fetch(_APROV + '/ponto-bio/' + rota, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const j = await r.json().catch(()=>({}));
+  if(/rota desconhecida/i.test(String(j.error||''))) throw new Error('A digital/rosto ainda está sendo ativada no servidor. Use o PIN por enquanto.');
+  if(!r.ok || j.ok === false) throw new Error(j.erro || j.error || ('Erro ' + r.status));
+  return j;
+}
+const _bioMsgCancel = (e) => (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) ? 'Cancelado — tente de novo e encoste o dedo (ou olhe para a câmera).' : (e && e.message) || 'Não deu certo.';
+async function _bioSecRender(){
+  const sec = document.getElementById('bio-sec'); if(!sec) return;
+  const ok = await _bioSuportado(); sec.style.display = ok ? '' : 'none'; if(!ok) return;
+  const b = _bioLocal(); const ativo = b && currentEmp && String(b.mat) === String(currentEmp.registro);
+  document.getElementById('bio-status').textContent = ativo ? '✓ Ativada neste celular — você entra e assina com a digital/rosto. O PIN continua valendo como reserva.' : 'Entre e assine sem precisar lembrar o PIN.';
+  const bt = document.getElementById('bio-ativar'); bt.textContent = ativo ? 'Ativar de novo' : 'Ativar digital / rosto'; bt.disabled = false;
+}
+async function _bioAtivar(btn){
+  const st = document.getElementById('bio-status');
+  btn.disabled = true; btn.textContent = '⏳ Encoste o dedo ou olhe para a câmera...';
+  try{
+    const o = await _bioPost('registrar-opcoes');
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: _b64d(o.challenge), rp: { id: o.rpId, name: 'Ponto Eletrônico' },
+      user: { id: _b64d(o.userId), name: o.userName, displayName: o.displayName },
+      pubKeyCredParams: [{ type:'public-key', alg:-7 }, { type:'public-key', alg:-257 }],
+      authenticatorSelection: { authenticatorAttachment:'platform', userVerification: 'required', residentKey:'discouraged' },
+      excludeCredentials: (o.exclude||[]).map(id => ({ type:'public-key', id:_b64d(id) })), timeout: 60000, attestation:'none' } });
+    const r = cred.response;
+    if(!r.getPublicKey) throw new Error('Este celular é antigo demais para a digital no app. Use o PIN.');
+    await _bioPost('registrar', { challenge:o.challenge, credId:_b64e(cred.rawId), publicKey:_b64e(r.getPublicKey()), alg:r.getPublicKeyAlgorithm(),
+      clientDataJSON:_b64e(r.clientDataJSON), aparelho:(navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '' });
+    localStorage.setItem('kronos_bio', JSON.stringify({ mat: currentEmp.registro, tenant: _tenantId || '', credId: _b64e(cred.rawId) }));
+    st.textContent = '✓ Pronto! Da próxima vez toque em "Entrar com digital / rosto".'; st.style.color = '#1B5E20';
+    btn.textContent = 'Ativada ✓'; _bioAtualizarUI();
+  }catch(e){
+    st.textContent = '⚠ ' + _bioMsgCancel(e); st.style.color = '#C62828';
+    btn.disabled = false; btn.textContent = 'Tentar de novo';
+  }
+}
+async function _bioAssertar(o){
+  const a = await navigator.credentials.get({ publicKey: { challenge:_b64d(o.challenge), rpId:o.rpId,
+    allowCredentials:(o.allow||[]).map(id => ({ type:'public-key', id:_b64d(id), transports:['internal'] })), userVerification: 'required', timeout: 60000 } });
+  const r = a.response;
+  return { challenge:o.challenge, credId:_b64e(a.rawId), authenticatorData:_b64e(r.authenticatorData), clientDataJSON:_b64e(r.clientDataJSON), signature:_b64e(r.signature) };
+}
+async function doLoginBio(){
+  const b = _bioLocal(); const erro = document.getElementById('login-erro'); const btn = document.getElementById('btn-entrar-bio');
+  if(!b) return;
+  erro.style.display = 'none'; btn.disabled = true; btn.textContent = '⏳ Encoste o dedo ou olhe para a câmera...';
+  try{
+    const corpo = { matricula: String(b.mat), tenantId: _tenantId || '' };
+    const o = await _bioPost('login-opcoes', corpo, true);
+    const prova = await _bioAssertar(o);
+    btn.textContent = '⏳ Entrando... aguarde';
+    const data = await _bioPost('login', Object.assign(corpo, prova), true);
+    await _pontoEntrarComDados(data, '');
+  }catch(e){
+    erro.textContent = _bioMsgCancel(e) + ' Se preferir, entre com matrícula e PIN.'; erro.style.display = 'block';
+  }finally{ btn.disabled = false; btn.textContent = '👆 Entrar com digital / rosto'; }
+}
+async function _bioConferirAssinatura(){
+  const o = await _bioPost('opcoes');
+  const prova = await _bioAssertar(o);
+  await _bioPost('conferir', prova);
+  return prova.credId;
+}
+// Depois de entrar com PIN: convida UMA vez por celular a ativar a digital (se o aparelho tiver).
+async function _bioOferecer(){
+  try{
+    if(_bioLocal() || localStorage.getItem('kronos_bio_ofertado') || !(await _bioSuportado())) return;
+    localStorage.setItem('kronos_bio_ofertado', '1');
+    _pinAbrirTroca(false);
+    document.getElementById('pin-troca-titulo').textContent = '👆 Entrar sem lembrar o PIN?';
+    document.getElementById('bio-status').textContent = 'Ative a digital ou o rosto deste celular: você entra e assina encostando o dedo. Se não quiser, toque em "Agora não".';
+  }catch(_){}
+}
+window.addEventListener('load', () => setTimeout(_bioAtualizarUI, 300));
+
 let _pinAtualLogin = '';
 function _pinAbrirTroca(primeiro, pinAtual){
   _pinAtualLogin = primeiro ? (pinAtual || '') : '';
@@ -4136,6 +4246,7 @@ function _pinAbrirTroca(primeiro, pinAtual){
   const m = document.getElementById('pin-troca-msg'); m.style.display = 'none';
   const b = document.getElementById('pin-troca-salvar'); b.disabled = false; b.textContent = 'Salvar PIN';
   document.getElementById('modal-pin-troca').style.display = 'flex';
+  _bioSecRender();
 }
 function _pinFecharTroca(){ document.getElementById('modal-pin-troca').style.display = 'none'; _pinAtualLogin = ''; }
 async function _pinSalvarTroca(){
@@ -4243,6 +4354,11 @@ async function _pinSalvarTroca(){
     <input id="pin-troca-conf" type="password" inputmode="numeric" maxlength="4" placeholder="● ● ● ●" style="width:100%;padding:11px;border:2px solid #1565C0;border-radius:8px;font-size:22px;text-align:center;letter-spacing:8px;font-family:monospace;margin:4px 0 8px">
     <div style="font-size:11px;color:#777;margin-bottom:8px">Não vale: 4 números iguais, sequência (1234), o final do CPF ou a data de nascimento.</div>
     <div id="pin-troca-msg" style="display:none;font-size:13px;font-weight:600;margin-bottom:8px"></div>
+    <div id="bio-sec" style="display:none;border-top:1px dashed #cbd5e1;margin:6px 0 12px;padding-top:10px">
+      <div style="font-size:13px;font-weight:700;color:#1565C0">👆 Digital ou rosto neste celular</div>
+      <div id="bio-status" style="font-size:12px;color:#555;margin:4px 0 8px">Entre e assine sem precisar lembrar o PIN.</div>
+      <button id="bio-ativar" onclick="_bioAtivar(this)" style="width:100%;min-height:44px;background:#fff;color:#1565C0;border:2px solid #1565C0;border-radius:8px;font-weight:700;cursor:pointer">Ativar digital / rosto</button>
+    </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <button id="pin-troca-depois" onclick="_pinFecharTroca()" style="min-height:44px;background:#fff;color:#555;border:1px solid #ccc;border-radius:8px;font-weight:600;cursor:pointer">Agora não</button>
       <button id="pin-troca-salvar" onclick="_pinSalvarTroca()" style="min-height:44px;background:#1565C0;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer">Salvar PIN</button>
@@ -4262,6 +4378,7 @@ async function _pinSalvarTroca(){
       <button onclick="fecharModalPin()" style="flex:1;background:#fff;color:#666;border:1px solid #ccc;padding:10px;border-radius:6px;cursor:pointer;font-weight:600">Cancelar</button>
       <button id="btn-confirmar-assinatura" onclick="confirmarAssinatura()" style="flex:1;background:#2E7D32;color:#fff;border:none;padding:10px;border-radius:6px;cursor:pointer;font-weight:700">✅ Confirmar Assinatura</button>
     </div>
+    <button id="btn-assinar-bio" onclick="confirmarAssinatura('bio')" style="display:none;width:100%;margin-top:8px;min-height:44px;background:#fff;color:#1565C0;border:2px solid #1565C0;border-radius:6px;cursor:pointer;font-weight:700">👆 Assinar com digital / rosto</button>
   </div>
 </div>
 

@@ -31915,25 +31915,37 @@ function _pinStatusRender(emp){
   const el=document.getElementById('emp-pin-status'); if(!el) return;
   const b=document.getElementById('emp-pin-zerar');
   if(!emp){ el.textContent='o colaborador cria o próprio no 1º acesso (até lá: 4 últimos dígitos do CPF)'; if(b) b.disabled=true; return; }
-  if(b) b.disabled=!(emp.pinHash||emp.pin);
-  el.innerHTML = emp.pinHash
+  if(b) b.disabled=false;
+  const _bio=(Array.isArray(emp.bioCreds)&&emp.bioCreds.length)?` · 👆 digital/rosto em ${emp.bioCreds.length} celular(es)`:'';
+  el.innerHTML = (emp.pinProvisorio ? '<span style="color:#E65100;font-weight:600">PIN provisório</span> (gerado'+(emp.pinProvisorioPor?' por '+esc(emp.pinProvisorioPor):'')+') — ele cria o próprio no próximo login'+_bio : '') || (emp.pinHash
     ? `<span style="color:#1B5E20;font-weight:600">PIN próprio criado</span>${emp.pinTrocadoEm?` em ${formatDateBr(String(emp.pinTrocadoEm).slice(0,10))}`:''}`
     : emp.pin ? '<span style="color:#E65100;font-weight:600">PIN antigo do cadastro</span> (vira PIN protegido no próximo login)'
-    : '<span style="color:#E65100;font-weight:600">ainda provisório</span> — 4 últimos dígitos do CPF; o app pede para criar o próprio';
+    : '<span style="color:#E65100;font-weight:600">ainda provisório</span> — 4 últimos dígitos do CPF; o app pede para criar o próprio') + (emp.pinProvisorio?'':_bio);
 }
 async function zerarPinColaborador(btn){
   const id=State.editingEmployeeId; const emp=(State.employees||[]).find(e=>e.id===id);
   if(!emp){ drgMsg('emp-pin-msg','erro','Salve o colaborador antes.'); return; }
   if(!canEditModule('employees')){ drgMsg('emp-pin-msg','erro','Seu perfil é só de visualização.'); return; }
-  if(!(await drgConfirmar(`Zerar o PIN de ${emp.nome}?
+  if(!(await drgConfirmar(`Gerar um PIN provisório para ${emp.nome}?
 
-Ele volta a entrar com os 4 últimos dígitos do CPF e o app pede um PIN novo.`, { ok:'Zerar PIN' }))) return;
+O PIN atual deixa de valer. O provisório aparece UMA vez aqui; ao entrar com ele, o app pede um PIN novo.`, { ok:'Gerar PIN' }))) return;
   await drgSubmit(btn, async()=>{
-    const patch={ pinHash:null, pin:null, pinZeradoEm:new Date().toISOString(), pinZeradoPor:(Auth.currentUser&&Auth.currentUser.username)||'' };
-    await DB.merge('employees', id, patch); Object.assign(emp, patch);
-    try{ Auth.log('PIN_ZERADO', null, `${emp.nome} — volta ao PIN provisório (final do CPF)`); }catch(_){}
-    _pinStatusRender(emp);
-    return 'PIN zerado. Avise o colaborador: entra com os 4 últimos dígitos do CPF e cria um novo.';
+    // 🔑 Gerado no SERVIDOR (aleatório, guardado só como hash). Servidor antigo → zera para o final do CPF. #pin-proprio
+    try{
+      const r=await _aprovacaoReq('/ponto-pin/provisorio',{ empId:id });
+      if(!r.ok) throw new Error(r.erro||'Não foi possível gerar.');
+      Object.assign(emp,{ pinProvisorio:true, pinProvisorioPor:(Auth.currentUser&&Auth.currentUser.username)||'' });
+      try{ Auth.log('PIN_PROVISORIO', null, `${emp.nome} — PIN provisório gerado`); }catch(_){}
+      _pinStatusRender(emp);
+      return `PIN provisório de ${emp.nome}: ${r.pin} — passe para ele agora (não aparece de novo).`;
+    }catch(e){
+      if(!/rota desconhecida/i.test(String(e&&e.message))) throw e;
+      const patch={ pinHash:null, pin:null, pinZeradoEm:new Date().toISOString(), pinZeradoPor:(Auth.currentUser&&Auth.currentUser.username)||'' };
+      await DB.merge('employees', id, patch); Object.assign(emp, patch);
+      try{ Auth.log('PIN_ZERADO', null, `${emp.nome} — volta ao PIN provisório (final do CPF)`); }catch(_){}
+      _pinStatusRender(emp);
+      return 'PIN zerado: ele entra com os 4 últimos dígitos do CPF e cria um novo.';
+    }
   }, { msg:'emp-pin-msg' }).catch(()=>{});
 }
 function _cctFuncoesDefault(){

@@ -52,7 +52,11 @@ th{background:var(--fundo)}
 .vazio{background:var(--branco);border:1px dashed var(--linha);border-radius:12px;padding:20px;color:var(--suave)}
 .rodape{color:var(--suave);font-size:13px;text-align:center;margin-top:28px}
 @media (max-width:860px){ .grade{grid-template-columns:1fr} nav.indice{position:static;max-height:none} section.cap{padding:18px 16px} }
-@media print{ nav.indice,.busca{display:none} .grade{grid-template-columns:1fr} section.cap{break-inside:avoid-page;border:0} body{background:#fff} }
+/* 🔒 Impressão/PDF sem espaço perdido (dono 04/12/2026): nada de bloco GRANDE indivisível — só o
+   que é pequeno não quebra; título gruda no que vem depois. Ver memória pref_docs_sem_espaco_perdido. */
+@media print{ nav.indice,.busca{display:none} .grade{grid-template-columns:1fr;padding-top:10px} body{background:#fff;font-size:13.5px}
+  .topo{padding:18px 16px} section.cap{border:0;padding:10px 0 4px;margin-bottom:6px;break-inside:auto}
+  section.cap h2,section.cap h3,.onde{break-after:avoid} tr,li,.regra,.dica,.atencao{break-inside:avoid} thead{display:table-header-group} }
 </style>
 </head>
 <body>

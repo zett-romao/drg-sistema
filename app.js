@@ -32288,6 +32288,14 @@ function _contadorEventoCat(codigo, descricao){
 // Só holerite vinculado, não excluído e com as linhas conferidas contra o líquido.
 function _holeriteContadorRef(emp, mes, ano){
   if(!emp) return null;
+  // Fonte OFICIAL primeiro: o S-1200 baixado do eSocial vence o PDF da mesma competência (ou mais nova). #esocial-download
+  let _es=null; try{ _es=_esocialRefFolha(emp, mes, ano); }catch(_){}
+  const _pdf=_holeriteContadorRefPdf(emp, mes, ano);
+  if(_es && (!_pdf || _es.comp>=_pdf.comp)) return _es;
+  return _pdf;
+}
+function _holeriteContadorRefPdf(emp, mes, ano){
+  if(!emp) return null;
   const alvo=`${ano}-${String(mes).padStart(2,'0')}`;
   const cands=(State.holeritesImportados||[]).filter(h=>h && h.employeeId===emp.id && !h.excluido
     && h.eventosConferem && Array.isArray(h.eventos) && h.competencia && h.competencia<=alvo);
@@ -32308,6 +32316,187 @@ function _holeriteContadorRef(emp, mes, ano){
   out.consignado=+out.consignado.toFixed(2); out.pensaoValor=+out.pensaoValor.toFixed(2);
   return out;
 }
+// ── eSocial OFICIAL: eventos baixados do governo (S-1200/S-1010/S-1210/S-2xxx/S-5001…) ───────────────────────────
+// O download roda no servidor do Kronos Contábil (mTLS + XML assinado com o A1). O A1 vai junto de CADA pedido com a
+// senha DIGITADA pelo dono, é usado só em memória no servidor e descartado; aqui ele vive só durante a busca e é
+// apagado no fim (sucesso ou erro). Nada de certificado no Firestore/localStorage. #esocial-download
+const ESOCIAL_NAT_CAT = { '9253':'consignado', '9254':'consignado', '9213':'pensao', '9201':'inss', '9203':'irrf' };   // Tabela 03 (natureza da rubrica)
+const ESOCIAL_PERIODICOS = ['S-1200','S-1202','S-1207','S-1210','S-1260','S-1270','S-1280','S-1298','S-1299'];
+const ESOCIAL_TABELAS = ['S-1000','S-1005','S-1010','S-1020','S-1070'];
+function _esocialApi(){ try{ return (localStorage.getItem('kc_api')||'https://api-contabil.drsystems.dev.br').replace(/\/+$/,''); }catch(_){ return 'https://api-contabil.drsystems.dev.br'; } }
+async function _esocialReq(caminho, corpo){
+  const fu=window.firebase&&firebase.auth&&firebase.auth().currentUser;
+  if(!fu||fu.isAnonymous) throw new Error('Sessão segura indisponível — saia e entre de novo.');
+  let r;
+  try{ r=await fetch(_esocialApi()+'/contabil/api/esocial/'+caminho,{method:'POST',headers:{Authorization:'Bearer '+(await fu.getIdToken()),'Content-Type':'application/json'},body:JSON.stringify(corpo)}); }
+  catch(e){ throw new Error('Sem conexão com o servidor do eSocial ('+e.message+').'); }
+  let j=null; try{ j=await r.json(); }catch(_){}
+  if(!r.ok) throw new Error((j&&j.erro)||('Erro '+r.status+' no servidor do eSocial.'));
+  return j||{};
+}
+function _esocialDocId(s){ return String(s||'').replace(/[^A-Za-z0-9_.-]/g,'_').slice(0,140)||genId(); }
+// Rubricas do contador (último S-1010 baixado): codRubr|ideTabRubr → {natRubr, dscRubr, tpRubr, incidências}.
+function _esocialRubricas(){
+  const m={};
+  (State.esocialEventos||[]).filter(e=>e.tipo==='S-1010').sort((x,y)=>String(x.baixadoEm||'').localeCompare(String(y.baixadoEm||''))).forEach(e=>{
+    ((e.dados&&e.dados.rubricas)||[]).forEach(r=>{ if(!r.exclusao) m[`${r.codRubr}|${r.ideTabRubr||''}`]=r; m[r.codRubr]=m[r.codRubr]||r; });
+  });
+  return m;
+}
+function _esocialCatRubrica(it, rubs){
+  const r=rubs[`${it.codRubr}|${it.ideTabRubr||''}`]||rubs[it.codRubr]||{};
+  const over=(State.empresa&&State.empresa.contadorEventos)||{};
+  if(over[it.codRubr]) return over[it.codRubr];                // a classificação editada à mão vence
+  if(ESOCIAL_NAT_CAT[r.natRubr]) return ESOCIAL_NAT_CAT[r.natRubr];
+  return _contadorEventoCat(it.codRubr, r.dscRubr||'');
+}
+// Mesma resposta do _holeriteContadorRef, vinda do S-1200 OFICIAL. Desconto = rubrica de tpRubr 2 (S-1010).
+function _esocialRefFolha(emp, mes, ano){
+  if(!emp) return null;
+  const cpf=String(emp.cpf||'').replace(/\D/g,''); if(cpf.length!==11) return null;
+  const alvo=`${ano}-${String(mes).padStart(2,'0')}`;
+  const cands=(State.esocialEventos||[]).filter(e=>e.tipo==='S-1200' && e.cpf===cpf && e.perApur && e.perApur<=alvo && (e.dados&&e.dados.indApuracao)!=='2');
+  if(!cands.length) return null;
+  cands.sort((x,y)=>y.perApur.localeCompare(x.perApur)||String(y.baixadoEm||'').localeCompare(String(x.baixadoEm||'')));
+  const ev=cands[0], rubs=_esocialRubricas();
+  const out={ comp:ev.perApur, fonte:'eSocial', consignado:0, consignadoItens:[], pensaoValor:0, pensaoPerc:0 };
+  ((ev.dados&&ev.dados.demonstrativos)||[]).forEach(dm=>(dm.itens||[]).forEach(it=>{
+    const cat=_esocialCatRubrica(it, rubs); const r=rubs[`${it.codRubr}|${it.ideTabRubr||''}`]||rubs[it.codRubr]||{};
+    const nome=r.dscRubr||('Rubrica '+it.codRubr);
+    if(cat==='consignado'){ out.consignado+=+it.vrRubr||0; out.consignadoItens.push({codigo:it.codRubr, descricao:nome, desconto:+it.vrRubr||0}); }
+    if(cat==='pensao'){ out.pensaoValor+=+it.vrRubr||0; if((+it.fatorRubr||0)>0 && (+it.fatorRubr)<=100 && /liq/.test(_ihNorm(nome))) out.pensaoPerc=+it.fatorRubr; }
+  }));
+  out.consignado=+out.consignado.toFixed(2); out.pensaoValor=+out.pensaoValor.toFixed(2);
+  return out;
+}
+
+// Botão "Baixar do eSocial": certificado → consultas (periódicos, tabelas e, se marcado, cada trabalhador) →
+// downloads de 10 em 10 → grava eventos (compactos) + XML bruto (coleção à parte). Regra nº 1: trava antes do await.
+async function baixarEsocialCompetencia(btn){
+  if(!(Auth.currentUser&&Auth.currentUser.role==='master')){ toast('Só o master baixa do eSocial (o certificado é da empresa).','error'); return; }
+  const st=document.getElementById('es-status');
+  const say=(h,cor)=>{ if(st){ st.classList.remove('hidden'); st.style.color=cor||''; st.innerHTML=h; } };
+  const comp=(val('es-competencia')||'').trim();
+  const fileEl=document.getElementById('es-pfx'), senhaEl=document.getElementById('es-senha');
+  const file=fileEl&&fileEl.files&&fileEl.files[0];
+  let senha=senhaEl?senhaEl.value:'';
+  const cnpj=_esocialParams().cnpj;   // o mesmo CNPJ dos eventos que o Kronos já gera
+  if(!/^\d{4}-\d{2}$/.test(comp)){ say('✗ Escolha a competência.','#B71C1C'); return; }
+  if(!file || !senha){ say('✗ Escolha o arquivo do certificado A1 (.pfx) e digite a senha.','#B71C1C'); return; }
+  if(cnpj.length!==14){ say('✗ O CNPJ da empresa não está nas Configurações.','#B71C1C'); return; }
+  const orig=btn?btn.innerHTML:'';
+  if(btn){ btn.disabled=true; btn.innerHTML='⏳ Baixando do eSocial... aguarde ~1-3 min'; }
+  let pfxB64=null;
+  const porTrab=!!document.getElementById('es-trabalhadores')?.checked;
+  const tpAmb=document.getElementById('es-ambiente')?.value==='2'?2:1;
+  try{
+    pfxB64=await fileToBase64(file);
+    const base={pfxB64, senha, cnpj, tpAmb};
+    say('⏳ Conferindo o certificado...');
+    const cert=await _esocialReq('certificado', base);
+    // 1) identificadores
+    const ids=new Map(); const erros=[];
+    const add=(r)=>(r.ids||[]).forEach(x=>{ if(x.id) ids.set(x.id, x); });
+    for(const tpEvt of ESOCIAL_PERIODICOS){
+      say(`⏳ Consultando ${tpEvt} de ${comp.split('-').reverse().join('/')}...`);
+      try{ add(await _esocialReq('consultar',{...base, tipo:'empregador', tpEvt, perApur:comp})); }catch(e){ erros.push(`${tpEvt}: ${e.message}`); }
+    }
+    for(const tpEvt of ESOCIAL_TABELAS){
+      say(`⏳ Consultando a tabela ${tpEvt}...`);
+      try{ add(await _esocialReq('consultar',{...base, tipo:'tabela', tpEvt})); }catch(e){ erros.push(`${tpEvt}: ${e.message}`); }
+    }
+    if(porTrab){
+      const [y,m]=comp.split('-').map(Number); const ult=new Date(y,m,0).getDate();
+      const ativos=(State.employees||[]).filter(e=>String(e.cpf||'').replace(/\D/g,'').length===11 && (!e.dataDemissao || e.dataDemissao>=`${comp}-01`));
+      for(let i=0;i<ativos.length;i++){
+        say(`⏳ Eventos de cada trabalhador: ${i+1} de ${ativos.length}...`);
+        try{ add(await _esocialReq('consultar',{...base, tipo:'trabalhador', cpfTrab:String(ativos[i].cpf).replace(/\D/g,''), dtIni:`${comp}-01`, dtFim:`${comp}-${String(ult).padStart(2,'0')}`})); }
+        catch(e){ erros.push(`${ativos[i].nome}: ${e.message}`); }
+      }
+    }
+    // 2) download (só o que ainda não temos)
+    const ja=new Set((State.esocialEventos||[]).map(e=>e.arquivoId));
+    const faltam=[...ids.keys()].filter(id=>!ja.has(id));
+    let gravados=0; const porTipo={};
+    const cpfEmp={}; (State.employees||[]).forEach(e=>{ const c=String(e.cpf||'').replace(/\D/g,''); if(c) cpfEmp[c]=e; });
+    for(let i=0;i<faltam.length;i+=10){
+      say(`⏳ Baixando eventos: ${Math.min(i+10,faltam.length)} de ${faltam.length}...`);
+      let r; try{ r=await _esocialReq('baixar',{...base, ids:faltam.slice(i,i+10)}); }catch(e){ erros.push('download: '+e.message); continue; }
+      for(const arq of (r.arquivos||[])){
+        if(arq.xml) await DB.saveDoc('esocialXml', _esocialDocId(arq.id||arq.nrRec), { arquivoId:arq.id||'', nrRec:arq.nrRec||'', xml:arq.xml, baixadoEm:new Date().toISOString() });
+        for(const ev of (arq.eventos||[])){
+          const emp=cpfEmp[(ev.dados&&ev.dados.cpf)||''];
+          const doc={ tipo:ev.tipo, eventoId:ev.id||'', arquivoId:arq.id||'', nrRec:arq.nrRec||'', perApur:(ev.dados&&ev.dados.perApur)||'',
+            cpf:(ev.dados&&ev.dados.cpf)||'', employeeId:emp?emp.id:null, employeeNome:emp?emp.nome:'', dados:ev.dados||{}, tpAmb,
+            competenciaBusca:comp, baixadoEm:new Date().toISOString(), baixadoPor:(Auth.currentUser&&Auth.currentUser.username)||'—' };
+          await DB.saveDoc('esocialEventos', _esocialDocId(`${ev.tipo}_${ev.id||arq.id}`), _sanitizeForFirestore(doc));
+          gravados++; porTipo[ev.tipo]=(porTipo[ev.tipo]||0)+1;
+        }
+      }
+    }
+    try{ Auth.log('ESOCIAL_DOWNLOAD', null, `${comp}: ${ids.size} evento(s) no eSocial, ${gravados} gravado(s) novo(s)${erros.length?`, ${erros.length} erro(s)`:''} — certificado de ${cert.certificado&&cert.certificado.titular}`); }catch(_){}
+    const resumo=Object.entries(porTipo).sort().map(([t,q])=>`${t}: ${q}`).join(' · ');
+    say(`✓ eSocial ${comp.split('-').reverse().join('/')}: <strong>${ids.size}</strong> evento(s) encontrados, <strong>${gravados}</strong> novo(s) gravado(s)${resumo?` (${resumo})`:''}.`
+      +(erros.length?`<div style="margin-top:6px;color:#B45309">⚠ ${erros.length} consulta(s) com erro: ${erros.slice(0,4).map(esc).join(' | ')}${erros.length>4?' …':''}</div>`:''),'#1B5E20');
+    toast(`✓ ${gravados} evento(s) do eSocial gravado(s).`,'success');
+    if(btn){ btn.innerHTML='✓ Concluído'; setTimeout(()=>{ btn.disabled=false; btn.innerHTML=orig; },2000); }
+    try{ renderEsocialBaixados(); }catch(_){}
+  }catch(e){
+    say('✗ '+esc(e.message||String(e)),'#B71C1C');
+    if(btn){ btn.disabled=false; btn.innerHTML=orig; }
+  }finally{
+    // 🔒 o certificado e a senha não sobrevivem à busca
+    pfxB64=null; senha=''; if(senhaEl) senhaEl.value=''; if(fileEl) fileEl.value='';
+  }
+}
+
+// Resumo do que já foi baixado + conferência Kronos × eSocial da competência escolhida.
+function renderEsocialBaixados(){
+  const box=document.getElementById('es-baixados'); if(!box) return;
+  const comp=(val('es-competencia')||'').trim();
+  const evs=(State.esocialEventos||[]).filter(e=>!comp || e.perApur===comp || e.competenciaBusca===comp);
+  if(!evs.length){ box.innerHTML='<div style="color:var(--text-muted);font-size:13px">Nada baixado do eSocial'+(comp?' para '+esc(comp.split('-').reverse().join('/')):'')+' ainda.</div>'; return; }
+  const porTipo={}; evs.forEach(e=>{ (porTipo[e.tipo]=porTipo[e.tipo]||[]).push(e); });
+  box.innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">`+Object.keys(porTipo).sort().map(t=>`<span class="badge" style="background:#E8EAF6;color:#283593">${esc(t)}: ${porTipo[t].length}</span>`).join('')+`</div>`
+    +`<button class="btn btn-secondary btn-sm" onclick="abrirConferenciaEsocial()"><i class="fa-solid fa-scale-balanced"></i> Conferência Kronos × eSocial</button>`;
+}
+
+function abrirConferenciaEsocial(){
+  const comp=(val('es-competencia')||'').trim(); if(!comp){ toast('Escolha a competência.','warning'); return; }
+  const [ano,mes]=comp.split('-').map(Number);
+  const evs=(State.esocialEventos||[]).filter(e=>e.perApur===comp);
+  const por=(t,cpf)=>evs.filter(e=>e.tipo===t && e.cpf===cpf);
+  const cpfs=[...new Set(evs.filter(e=>e.cpf).map(e=>e.cpf))];
+  const rows=cpfs.map(cpf=>{
+    const emp=(State.employees||[]).find(e=>String(e.cpf||'').replace(/\D/g,'')===cpf);
+    const p=emp?(State.payrolls||[]).find(x=>x.employeeId===emp.id && +x.mes===mes && +x.ano===ano):null;
+    const liqGov=por('S-1210',cpf).reduce((s,e)=>s+((e.dados&&e.dados.pagamentos)||[]).filter(pg=>!pg.perRef||pg.perRef===comp).reduce((a,pg)=>a+(+pg.vrLiq||0),0),0);
+    const inssGov=por('S-5001',cpf).reduce((s,e)=>s+(+(e.dados&&e.dados.inssDescontado)||+(e.dados&&e.dados.inssSegurado)||0),0);
+    const irrfGov=por('S-5002',cpf).reduce((s,e)=>s+(+(e.dados&&e.dados.irrfRetido)||0),0);
+    const ref=emp?_esocialRefFolha(emp,mes,ano):null;
+    const k={liq:p?+p.totalLiquidoFinal||0:null, inss:p?+p.inss||0:null, irrf:p?+p.irrf||0:null, emp:p?+p.emprestimo||0:null};
+    const dif=(a,b)=>(a==null||!b)?'':(Math.abs(a-b)>0.05?' style="color:#B71C1C;font-weight:700"':'');
+    return `<tr><td>${esc(emp?emp.nome:cpf)}</td>`
+      +`<td${dif(k.liq,liqGov)}>${k.liq==null?'—':fmtMoney(k.liq)}</td><td>${liqGov?fmtMoney(liqGov):'—'}</td>`
+      +`<td${dif(k.inss,inssGov)}>${k.inss==null?'—':fmtMoney(k.inss)}</td><td>${inssGov?fmtMoney(inssGov):'—'}</td>`
+      +`<td${dif(k.irrf,irrfGov||0.0001)}>${k.irrf==null?'—':fmtMoney(k.irrf)}</td><td>${fmtMoney(irrfGov)}</td>`
+      +`<td${dif(k.emp,ref&&ref.consignado)}>${k.emp==null?'—':fmtMoney(k.emp)}</td><td>${ref&&ref.comp===comp?fmtMoney(ref.consignado):'—'}</td></tr>`;
+  }).join('');
+  const html=`<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Kronos (folha salva) × o que o eSocial registrou em ${esc(comp.split('-').reverse().join('/'))}: líquido do S-1210, INSS e IRRF calculados pelo governo (S-5001/S-5002) e consignado do S-1200. Em vermelho: diferença acima de R$ 0,05.</div>
+    <div style="overflow-x:auto"><table class="data-table" style="font-size:12px"><thead><tr><th>Colaborador</th><th>Líquido Kronos</th><th>Líquido eSocial</th><th>INSS Kronos</th><th>INSS governo</th><th>IRRF Kronos</th><th>IRRF governo</th><th>Consignado Kronos</th><th>Consignado eSocial</th></tr></thead><tbody>${rows||'<tr><td colspan="9">Sem eventos por trabalhador nesta competência.</td></tr>'}</tbody></table></div>`;
+  _abrirModalSimples('Conferência Kronos × eSocial — '+comp.split('-').reverse().join('/'), html);
+}
+// Modal genérico com X, Esc e clique fora (regra de tela). #esocial-download
+function _abrirModalSimples(titulo, html){
+  let ov=document.getElementById('modal-simples-es');
+  if(!ov){ ov=document.createElement('div'); ov.id='modal-simples-es'; ov.className='modal-overlay';
+    ov.onclick=(e)=>{ if(e.target===ov) ov.classList.add('hidden'); };
+    document.addEventListener('keydown',e=>{ if(e.key==='Escape') ov.classList.add('hidden'); });
+    document.body.appendChild(ov); }
+  ov.innerHTML=`<div class="modal-dialog modal-lg"><div class="modal-header"><h3>${esc(titulo)}</h3><button class="modal-close" onclick="document.getElementById('modal-simples-es').classList.add('hidden')"><i class="fa-solid fa-xmark"></i></button></div><div class="modal-body">${html}</div></div>`;
+  ov.classList.remove('hidden');
+}
+
 // Tela: códigos já vistos nos holerites importados + classificação editável.
 function renderEventosContador(){
   const box=document.getElementById('ih-eventos-map'); if(!box) return;
@@ -32829,6 +33018,7 @@ function _ihDatalistColaboradores(){
 function renderImportaHolerite(){
   const box=document.getElementById('ih-conteudo'); if(!box) return;
   try{ renderEventosContador(); }catch(_){}   // #holerite-eventos
+  try{ renderEsocialBaixados(); }catch(_){}   // #esocial-download
   // ESCOPO POR POSTO: usuário restrito vê só o que está vinculado a colaborador dos
   // postos dele; a caixa de pendências (holerite ainda sem dono) fica com quem não tem
   // restrição. Filtrar AQUI, na fonte, garante que as listas, os contadores e a seleção
@@ -40587,6 +40777,10 @@ async function _carregarDadosPosLogin(){
   DB.listen('documentosEmpresa', data => {   // documentos globais da empresa. #docs-empresa
     State.docsEmpresa = data;
     if(State.currentSection==='docsempresa') renderDocsEmpresa();
+  });
+  DB.listen('esocialEventos', data => {   // eventos baixados do eSocial (compactos; o XML bruto fica em esocialXml). #esocial-download
+    State.esocialEventos = data;
+    if(State.currentSection==='importaholerite'){ try{ renderEsocialBaixados(); }catch(_){} }
   });
   DB.listen('holeritesImportados', data => {   // holerites da contabilidade externa. #importar-holerite
     State.holeritesImportados = data;

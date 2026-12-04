@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.9.0';
+  const VERSAO_TELA = '0.9.1';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -106,7 +106,12 @@
     const li = document.getElementById('nav-kcontabil-li');
     if (!api() || !li) { if (li) li.style.display = 'none'; return; }
     try { K.eu = await req('GET', '/eu'); li.style.display = (K.eu.responsavel || K.eu.acesso) ? '' : 'none'; }   // 🔒 /eu responde a todo logado; o item só aparece para quem TEM acesso (achado no teste de tela)
-    catch (_) { K.eu = null; li.style.display = 'none'; }   // sem acesso = o item não aparece (o motivo aparece se abrir direto)
+    catch (e) {
+      K.eu = null; li.style.display = 'none';   // sem acesso = o item não aparece (o motivo aparece se abrir direto)
+      /* 🔒 login do Firebase ainda carregando / rede caiu → tenta de novo no próximo ciclo (3s). Antes marcava como checado e o item
+         sumia PARA SEMPRE na sessão — o dono não achou "Contábil (escritório)" no menu (04/12/2026). Só "sem acesso" (403) fica escondido. */
+      if (/Sessão segura|Sem conexão|Sessão inválida|Entre no Kronos|Erro 5\d\d/.test(String(e && e.message))) K.checadoPara = null;
+    }
   }
 
   /* ── telas ── */

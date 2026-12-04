@@ -98,6 +98,20 @@ Configurações › Dados da Empresa › **Ramo de atividade** (`empresa.ramo`; 
   141410, 414105 e 782305 NÃO conferidos, ficaram fora). Painel do Operador oferece os ramos no "Tipo" da licença.
 - Escalas não tinham nada de portaria (nenhuma regra depende do nome do setor) — nada a mudar.
 
+## ❓ Central de Ajuda & Suporte (04/12/2026) `#central-ajuda`
+
+Dono: *"quero um sistema de ajuda com ia, igual aos dos outros apps"* (Jurídico/Check/Sign). Botão **❓** no topo
+(`#btn-central-ajuda`, badge `#caj-badge`) → `ajuda-central.js` (arquivo à parte, carregado depois do app.js com o
+MESMO `?v=`). Abas: 🤖 Tira-dúvidas (chat; mesmo `_ajudaChamarIA`/`AJUDA_IA_CEREBRO` do ✦ + o manual `KRONOS_FAQ`;
+"Não resolveu?" leva a conversa para um chamado), 📨 Falar com o suporte, 📘 Central de Ajuda (`KRONOS_FAQ` —
+**atualizar quando entrar recurso novo**; `teste-ajuda-central.js` reprova tela citada que não existe no menu),
+🎧 Chamados recebidos (só master da RAIZ).
+- Chamados: Worker `drg-aprovacao`, rotas `/suporte/abrir|meus|todos|ver|mensagem|status` e `/suporte/config`.
+  🔒 Fila em `users/_suporte/chamados/{id}` — as regras já negam ao navegador qualquer subcoleção de `users`,
+  então só o Worker lê/grava (nenhuma empresa vê chamado de outra; nem a equipe da raiz lê direto do banco).
+  🔒 E-mail do aviso de chamado novo = `configuracoes/suporte.email` (definido na aba 🎧; nada no código — repo público).
+- Sem o Worker publicado com essas rotas, a aba de suporte diz que o canal está sendo ativado (IA e manual funcionam).
+
 ## Estrutura de arquivos
 
 ```

@@ -578,6 +578,9 @@
         </a>
         <button id="btn-som-avisos" onclick="_toggleSomAvisos()" title="Som de avisos"
           style="display:inline-flex;align-items:center;justify-content:center;background:#fff;border:1px solid #E0E0E0;font-size:17px;line-height:1;width:38px;height:38px;border-radius:8px;cursor:pointer">🔔</button>
+        <!-- ❓ Ajuda & Suporte: Tira-dúvidas IA + chamados + manual (ajuda-central.js). #central-ajuda -->
+        <button id="btn-central-ajuda" onclick="abrirCentralAjuda()" title="Ajuda & Suporte — tirar dúvidas, falar com o suporte, manual"
+          style="position:relative;display:inline-flex;align-items:center;justify-content:center;background:#fff;border:1px solid #90CAF9;color:#1565C0;font-size:17px;line-height:1;width:38px;height:38px;border-radius:8px;cursor:pointer"><i class="fa-solid fa-circle-question"></i><span id="caj-badge" style="display:none;position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#c62828;color:#fff;font-size:11px;font-weight:700;align-items:center;justify-content:center">0</span></button>
         <button id="btn-ajuda-ia" onclick="abrirAjudaIA()" title="Tirar dúvida / explicar esta tela com IA"
           style="display:inline-flex;align-items:center;justify-content:center;background:#E3F2FD;border:1px solid #90CAF9;color:#1565C0;font-size:16px;line-height:1;width:38px;height:38px;border-radius:8px;cursor:pointer"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
         <div class="topbar-user" onclick="openMinhaConta()" style="cursor:pointer" title="Minha conta — segurança e verificação em 2 etapas">
@@ -8622,7 +8625,8 @@
 </script>
 
   <script src="folha-merge.js?v=20261130c"></script>
-  <script src="app.js?v=20261204j-ramo2"></script>
+  <script src="app.js?v=20261204k-ajuda"></script>
+  <script src="ajuda-central.js?v=20261204k-ajuda"></script>
   <script src="contabil.js?v=20261204d-kc-menu"></script>
 </body>
 </html>

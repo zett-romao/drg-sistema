@@ -25,6 +25,7 @@
  *   /login             { username, password }           → [PÚBLICA] verifica a senha e devolve custom token
  *   /ponto-login       { matricula, pin }               → [PÚBLICA] valida colaborador e devolve custom token (role: colaborador)
  *   /operator-login    { password }                     → [PÚBLICA] valida a senha do Painel do Operador e devolve custom token (role: operator)
+ *   /suporte/abrir|meus|todos|ver|mensagem|status, /suporte/config → chamados para a DR Systems (#central-ajuda)
  *   /tenant-cadastrar  { nome, cnpj, tipo, responsavel, usuario, senha } → [PÚBLICA] cria tenant trial 6 meses
  *   /planos-publicos   { }                                → [PÚBLICA] tabela comercial (configuracoes/planos) p/ landing
  *   /assinar-plano     { idToken, faixaIndex, cycle }     → [master] cria assinatura Asaas recorrente e devolve link
@@ -1657,6 +1658,190 @@ async function handleDrs(request, url, env){
   return _drsJson({ ok:false, erro:'rota do contrato não encontrada' }, 404);
 }
 
+// ── 🎧 SUPORTE — chamados do Kronos para a DR Systems (04/12/2026) #central-ajuda ──────────
+
+// Dono: "quero um sistema de ajuda com ia, igual aos dos outros apps" (Jurídico/Check/Sign: Tira-dúvidas
+
+// IA + Falar com o suporte + Central de Ajuda). Os chamados de TODAS as empresas (raiz e licenças) caem
+
+// numa fila só, que o master da RAIZ responde no próprio Kronos.
+
+// 🔒 Guardados em users/_suporte/chamados/{id}: as regras do Firestore já negam QUALQUER acesso do
+
+// navegador a subcoleções de `users` — só este Worker (conta de serviço) lê e grava. Nenhuma empresa
+
+// vê o chamado de outra, e nem a equipe da raiz lê a fila direto do banco.
+
+// 🔒 E-mail do aviso: configuracoes/suporte.email (o master da raiz define na tela) — nada no código.
+
+const SUP_COL = 'users/_suporte/chamados';
+
+const SUP_TIPOS = ['DUVIDA', 'PROBLEMA', 'SUGESTAO', 'RECLAMACAO'];
+
+const _supTxt = (s, max) => String(s == null ? '' : s).replace(/\u0000/g, '').trim().slice(0, max);
+
+const _supEsc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+async function _supEhSuporte(auth, token){
+
+  if (auth.tenantId) return false;                        // licença nunca é o suporte
+
+  const m = await exigirMaster(auth, token); return !m.erro;
+
+}
+
+function _supResumo(c, ladoSuporte){
+
+  const ult = (c.mensagens || [])[(c.mensagens || []).length - 1] || {};
+
+  return { id:c.id, tenantId:c.tenantId || '', empresa:c.empresa || '', autorNome:c.autorNome || '', tipo:c.tipo, assunto:c.assunto,
+
+    status:c.status, criadoEm:c.criadoEm, atualizadoEm:c.atualizadoEm, total:(c.mensagens || []).length,
+
+    ultimaDe: ult.de || '', naoLido: ladoSuporte ? !!c.naoLidoSuporte : !!c.naoLidoCliente };
+
+}
+
+async function _supAvisar(env, token, assunto, html){
+
+  try {
+
+    const cfg = await fsGetDoc('configuracoes/suporte', token);
+
+    const para = cfg && String(cfg.email || '').trim();
+
+    if (!para) return { ok:false, skip:true, motivo:'sem e-mail do suporte em Configurações' };
+
+    return await enviarEmail(env, para, assunto, html);
+
+  } catch (e) { return { ok:false, erro:String(e && e.message || e) }; }
+
+}
+
+async function handleSuporte(rota, auth, body, token, env){
+
+  const agora = new Date().toISOString();
+
+  const ehSup = await _supEhSuporte(auth, token);
+
+  if (rota === 'abrir') {
+
+    const tipo = SUP_TIPOS.includes(body.tipo) ? body.tipo : 'DUVIDA';
+
+    const assunto = _supTxt(body.assunto, 140), texto = _supTxt(body.mensagem, 6000);
+
+    if (!assunto || !texto) return { ok:false, erro:'informe o assunto e a mensagem' };
+
+    const id = genIdW();
+
+    const c = { id, tenantId:auth.tenantId || '', autorUid:auth.uid, autorNome:_supTxt(body.autorNome, 80),
+
+      empresa:_supTxt(body.empresa, 120), tela:_supTxt(body.tela, 120), tipo, assunto, status:'aberto',
+
+      criadoEm:agora, atualizadoEm:agora, naoLidoSuporte:true, naoLidoCliente:false,
+
+      mensagens:[{ de:'cliente', autor:_supTxt(body.autorNome, 80), texto, em:agora }] };
+
+    await fsSetDoc(SUP_COL + '/' + id, c, token);
+
+    const aviso = await _supAvisar(env, token, '[Kronos] Chamado novo: ' + assunto,
+
+      '<p><b>' + _supEsc(c.empresa || 'Empresa') + '</b> — ' + _supEsc(c.autorNome) + ' (' + tipo + ')</p><p><b>' + _supEsc(assunto) + '</b></p><p style="white-space:pre-wrap">' + _supEsc(texto) + '</p><p>Responda no Kronos: ❓ Ajuda › Chamados recebidos.</p>');
+
+    return { ok:true, chamado:_supResumo(c, false), emailAviso: !!(aviso && aviso.ok) };
+
+  }
+
+  const todos = await fsListCollection(SUP_COL, token);
+
+  const meu = (c) => (c.tenantId || '') === (auth.tenantId || '') && c.autorUid === auth.uid;
+
+  if (rota === 'meus') {
+
+    return { ok:true, chamados: todos.filter(meu).sort((a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm))).map(c => _supResumo(c, false)), ehSuporte:ehSup };
+
+  }
+
+  if (rota === 'todos') {
+
+    if (!ehSup) return { ok:false, erro:'só o suporte (master da raiz) vê todos os chamados' };
+
+    return { ok:true, chamados: todos.sort((a, b) => String(b.atualizadoEm).localeCompare(String(a.atualizadoEm))).map(c => _supResumo(c, true)) };
+
+  }
+
+  const c = todos.find(x => x.id === String(body.id || ''));
+
+  if (!c || !(meu(c) || ehSup)) return { ok:false, erro:'chamado não encontrado' };
+
+  const comoSuporte = ehSup && !meu(c);
+
+  if (rota === 'ver') {
+
+    const marca = comoSuporte ? { naoLidoSuporte:false } : { naoLidoCliente:false };
+
+    if (comoSuporte ? c.naoLidoSuporte : c.naoLidoCliente) await fsUpdate(SUP_COL + '/' + c.id, marca, token);
+
+    return { ok:true, chamado:Object.assign(_supResumo(c, comoSuporte), { mensagens:c.mensagens || [], tela:c.tela || '' }), comoSuporte };
+
+  }
+
+  if (rota === 'mensagem') {
+
+    const texto = _supTxt(body.texto, 6000); if (!texto) return { ok:false, erro:'escreva a mensagem' };
+
+    const msgs = (c.mensagens || []).concat([{ de: comoSuporte ? 'suporte' : 'cliente', autor:_supTxt(body.autorNome, 80), texto, em:agora }]);
+
+    const patch = { mensagens:msgs, atualizadoEm:agora,
+
+      status: comoSuporte ? 'respondido' : (c.status === 'resolvido' ? 'aberto' : (c.status === 'respondido' ? 'aberto' : c.status)),
+
+      naoLidoCliente: comoSuporte ? true : !!c.naoLidoCliente, naoLidoSuporte: comoSuporte ? !!c.naoLidoSuporte : true };
+
+    await fsUpdate(SUP_COL + '/' + c.id, patch, token);
+
+    if (!comoSuporte) await _supAvisar(env, token, '[Kronos] Resposta no chamado: ' + c.assunto,
+
+      '<p><b>' + _supEsc(c.empresa || 'Empresa') + '</b> respondeu:</p><p style="white-space:pre-wrap">' + _supEsc(texto) + '</p>');
+
+    return { ok:true };
+
+  }
+
+  if (rota === 'status') {
+
+    if (!ehSup) return { ok:false, erro:'só o suporte muda a situação do chamado' };
+
+    const st = ['aberto', 'respondido', 'resolvido'].includes(body.status) ? body.status : null;
+
+    if (!st) return { ok:false, erro:'situação inválida' };
+
+    await fsUpdate(SUP_COL + '/' + c.id, { status:st, atualizadoEm:agora, naoLidoCliente: st === 'resolvido' ? true : !!c.naoLidoCliente }, token);
+
+    return { ok:true };
+
+  }
+
+  return { ok:false, erro:'rota de suporte desconhecida' };
+
+}
+
+async function handleSuporteConfig(auth, body, token){
+
+  if (!(await _supEhSuporte(auth, token))) return { ok:false, erro:'só o master da raiz configura o suporte' };
+
+  const email = _supTxt(body.email, 160);
+
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok:false, erro:'e-mail inválido' };
+
+  await fsSetDoc('configuracoes/suporte', { email, atualizadoEm:new Date().toISOString() }, token);
+
+  return { ok:true };
+
+}
+
+
+
 // ── Roteador ─────────────────────────────────────────────────
 export default {
   async fetch(request, env){
@@ -1731,6 +1916,10 @@ export default {
       if (url.pathname === '/faturamento/enviar') return json(await handleFatEnviar(auth, body, token, env), 200, origin);
       if (url.pathname === '/faturamento/previa') return json(await handleFatPrevia(auth, body, token, env), 200, origin);
       if (url.pathname === '/faturamento/lista')  return json(await handleFatLista(auth, body, token, env), 200, origin);
+      if (url.pathname === '/suporte/config')      return json(await handleSuporteConfig(auth, body, token), 200, origin);   // #central-ajuda
+
+      if (url.pathname.startsWith('/suporte/'))  return json(await handleSuporte(url.pathname.slice(9), auth, body, token, env), 200, origin);
+
 
       return json({ error: 'rota desconhecida' }, 404, origin);
     } catch (e) {

@@ -5,7 +5,7 @@
 // ============================================================
 // 🔒 TROCOU A LOGO (ou qualquer imagem)? TEM QUE BUMPAR ESTE CACHE — imagem é
 // cache-first aqui, o `?v=` não resolve. Mesmo detalhe explicado no ponto-sw.js.
-const CACHE = 'drg-sup-v22-20261204a-ramo';
+const CACHE = 'drg-sup-v23-20261204b-publico';
 const ASSETS = [
   'supervisor.html',
   'supervisor-manifest.json',

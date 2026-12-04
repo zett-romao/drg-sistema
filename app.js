@@ -546,6 +546,7 @@ async function loadEmpresaConfig(){
     }
     State._empresaCarregada = true;   // daqui em diante o ramo vem da configuração, não do cache. #ramo-atividade
   } catch(e){ /* sem dados — usa defaults */ }
+  _publicarRamo().catch(()=>{});
   try{ aplicarParametrosLegais(); }catch(_){}   // reaplica tolerâncias dos parâmetros legais. #param-legal
   applyEmpresaConfig();
 }
@@ -821,6 +822,7 @@ async function saveEmpresaConfig(){
     applyEmpresaConfig();
     _applyModoBanners(dados.modoContabilidade||'ambas');
     if(dados.ramo!==_ramoAntes){
+      try{ await _publicarRamo(true); }catch(_){}
       // menus e relatórios montados no carregamento só pegam o vocabulário novo ao recarregar. #ramo-atividade
       toast('✓ Configurações salvas — ramo: '+RAMOS[dados.ramo].label+'. Recarregando as telas...','success');
       setTimeout(()=>location.reload(), 1500);
@@ -31895,6 +31897,15 @@ const CCT_FUNCOES_DEFAULT = [
   { funcao:'Zelador',                        salario:0, observacao:'+ Acúmulo de Função 20%' }
 ];
 // Fora da portaria/condomínio, as funções sugeridas saem do ramo (Configurações › Ramo de atividade). #ramo-atividade
+// O app do colaborador/supervisor precisa saber só o RÓTULO (Posto × Local) — não pode ler a configuração
+// inteira da empresa (tem CPF do responsável, endereço...). O master publica só isso em configuracoes/publico,
+// que a regra do Firestore libera para leitura de quem está logado. #ramo-atividade
+async function _publicarRamo(forcar){
+  if(!(Auth.currentUser && Auth.currentUser.role==='master')) return;
+  const ramo=_ramo(), rotuloPosto=_VOCS[_ramoInfo().voc].Posto;
+  if(!forcar){ try{ const atual=await DB.getDoc('configuracoes','publico'); if(atual && atual.ramo===ramo && atual.rotuloPosto===rotuloPosto) return; }catch(_){} }
+  await DB.saveDoc('configuracoes','publico',{ ramo, rotuloPosto, atualizadoEm:new Date().toISOString() },true);
+}
 function _cctFuncoesDefault(){
   const r=_ramo();
   if(r==='prestadora' || r==='condominio') return CCT_FUNCOES_DEFAULT;

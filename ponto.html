@@ -617,8 +617,11 @@ const _ROTULOS_PRESTA = ['Portaria', 'Facilities, portaria, limpeza e terceiriza
 let _rotPosto = (()=>{ try{ return localStorage.getItem('kronos_rotulo_posto') || (_tenantId ? 'Local' : 'Posto'); }catch(_){ return _tenantId ? 'Local' : 'Posto'; } })();
 async function _carregarRotuloPosto(){
   try{
+    // 1º configuracoes/publico (só o rótulo, liberado ao colaborador); senão a configuração da empresa (staff).
+    let e = null;
+    try{ const p = await dbCol('configuracoes').doc('publico').get(); if(p.exists && p.data().rotuloPosto){ _rotPosto = p.data().rotuloPosto === 'Local' ? 'Local' : 'Posto'; try{ localStorage.setItem('kronos_rotulo_posto', _rotPosto); }catch(_){} return; } }catch(_){}
     const s = await dbCol('configuracoes').doc('empresa').get(); if(!s.exists) return;
-    const e = s.data() || {};
+    e = s.data() || {};
     const presta = e.ramo ? e.ramo === 'prestadora' : (!_tenantId || _ROTULOS_PRESTA.includes(String(e.descricao||'').trim()));
     _rotPosto = presta ? 'Posto' : 'Local';
     try{ localStorage.setItem('kronos_rotulo_posto', _rotPosto); }catch(_){}

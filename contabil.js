@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.9.1';
+  const VERSAO_TELA = '0.10.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1492,7 +1492,8 @@
     ctCorpo(`<div class="card" style="padding:16px">
       ${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Nº</th><th>Data</th><th>Histórico e partidas</th><th>Valor</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nenhum lançamento no período.</div>'}
       <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-primary" onclick="KCont.ctNovo()"><i class="fa-solid fa-plus"></i> Novo lançamento</button>
-        <button type="button" class="btn btn-outline" onclick="KCont.ctAbertura()"><i class="fa-solid fa-flag"></i> Saldos de abertura</button>` : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.ctAbertura()"><i class="fa-solid fa-flag"></i> Saldos de abertura</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.ctFolha()"><i class="fa-solid fa-users"></i> Trazer a folha do Kronos</button>` : ''}
         <button type="button" class="btn btn-outline" onclick="KCont.ctBaixar(this,'/diario.csv')"><i class="fa-solid fa-file-csv"></i> Livro diário (CSV)</button></div>
       <div id="kct-msg" class="form-msg kc-msg"></div></div>`);
   }
@@ -1529,6 +1530,54 @@
         if (ps.some((p) => Number.isNaN(p.debitoC) || Number.isNaN(p.creditoC))) throw new Error('Valor inválido — use 1.234,56.');
         return (await req('POST', urlCt('/lancamentos'), { data: document.getElementById('kl-data').value, historico: document.getElementById('kl-hist').value, partidas: ps })).mensagem;
       }, { msg: 'kc-msg', depois: () => { fechar(); telaContabil(); }, espera: 1000 });
+      btn.disabled = true;
+    } catch (_) {}
+  }
+  /* 👥→📒 folha do Kronos → lançamento contábil (servidor 0.12.0). O resumo sai do MESMO cálculo da tela
+     Contabilidade do Kronos (_resumoEncargosCompetencia): bruto, INSS, IRRF, líquido, FGTS e INSS patronal. #folha-contabil */
+  function ctFolhaResumo(comp) {
+    if (typeof window._resumoEncargosCompetencia !== 'function' && typeof _resumoEncargosCompetencia !== 'function') return null;
+    const [a, m] = comp.split('-').map(Number);
+    const r = (window._resumoEncargosCompetencia || _resumoEncargosCompetencia)(m, a);
+    const cc = (x) => Math.round((Number(x) || 0) * 100);
+    return { competencia: comp, baseC: cc(r.base), inssC: cc(r.inssRetido), irrfC: cc(r.irrfRetido), liquidoC: cc(r.liquido), fgtsC: cc(r.fgts),
+      patronalC: cc((r.inssPatronal || 0) + (r.rat || 0) + (r.terceiros || 0)), headcount: r.headcount || 0, semValores: r.semValores || 0 };
+  }
+  function ctFolha() {
+    const h = hojeISO(); const d = new Date(Number(h.slice(0, 4)), Number(h.slice(5, 7)) - 2, 1);
+    const comp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const emp = K.empresas.find((e) => e.id === K.ct.empresa) || {};
+    const cnpjKronos = String(((typeof State !== 'undefined' && State.empresa) || {}).cnpj || '').replace(/\D/g, '');
+    const outra = cnpjKronos && String(emp.cnpj || '').replace(/\D/g, '') !== cnpjKronos;
+    modal('Trazer a folha do Kronos', `
+      <p class="kc-ajuda">Lança a folha da competência na contabilidade de <b>${esc(emp.razaoSocial || '')}</b>: a apropriação (salários, INSS e IRRF retidos, líquido a pagar) e os encargos (FGTS e, fora do Simples, INSS patronal). Se a folha mudar depois, é só trazer de novo: o lançamento antigo é estornado e o novo entra no lugar.</p>
+      ${outra ? '<p class="kc-ajuda" style="color:#B71C1C"><b>⚠ Atenção:</b> o CNPJ desta empresa não é o da empresa do Kronos — confira se escolheu a empresa certa no filtro.</p>' : ''}
+      <div class="form-row"><div class="form-group"><label>Competência da folha</label><input type="month" id="kf-comp" value="${comp}" onchange="KCont.ctFolhaVer()"></div></div>
+      <div id="kf-resumo"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="kf-lancar" onclick="KCont.ctFolhaLancar(this)"><i class="fa-solid fa-file-import"></i> Lançar no contábil</button></div>`);
+    ctFolhaVer();
+  }
+  function ctFolhaVer() {
+    const el = document.getElementById('kf-resumo'); if (!el) return;
+    const r = ctFolhaResumo(document.getElementById('kf-comp').value);
+    const bt = document.getElementById('kf-lancar');
+    if (!r) { el.innerHTML = '<p class="kc-ajuda" style="color:#B71C1C">As folhas do Kronos não estão carregadas nesta tela — abra a Contabilidade do Kronos uma vez e volte.</p>'; if (bt) bt.disabled = true; return; }
+    const outros = r.baseC - r.inssC - r.irrfC - r.liquidoC;
+    const li = (t, c) => `<tr><td>${t}</td><td style="text-align:right">${v2(c)}</td></tr>`;
+    el.innerHTML = `<table class="data-table kc-tabela"><tbody>${li('Total bruto (salários e adicionais)', r.baseC)}${li('INSS retido dos empregados', r.inssC)}${li('IRRF retido', r.irrfC)}${li('Outros descontos (adiantamento, VT, consignado…)', Math.max(0, outros))}${li('Líquido a pagar', r.liquidoC)}${li('FGTS', r.fgtsC)}${r.patronalC ? li('INSS patronal + RAT + terceiros', r.patronalC) : ''}</tbody></table>
+      <p class="kc-ajuda">${r.headcount} colaborador(es)${r.semValores ? ` · <b style="color:#B71C1C">${r.semValores} folha(s) ainda sem valores</b> — feche-as no Kronos antes de lançar` : ''}</p>`;
+    if (bt) bt.disabled = !(r.baseC > 0);
+  }
+  async function ctFolhaLancar(btn) {
+    const r = ctFolhaResumo(document.getElementById('kf-comp').value);
+    try {
+      await drgSubmit(btn, async () => {
+        if (!r || !(r.baseC > 0)) throw new Error('A folha desta competência está sem valores no Kronos.');
+        try { return (await req('POST', urlCt('/integracao/folha'), r)).mensagem; }
+        catch (e) { if (/404|não encontrad/i.test(e.message) && !/Empresa/.test(e.message)) throw new Error('O servidor do Kronos Contábil ainda está na versão anterior — a integração da folha entra com a publicação da 0.12.0.'); throw e; }
+      }, { msg: 'kc-msg', depois: () => { fechar(); telaContabil(); }, espera: 1800 });
       btn.disabled = true;
     } catch (_) {}
   }
@@ -1768,7 +1817,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

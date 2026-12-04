@@ -32,6 +32,10 @@ service cloud.firestore {
     }
 
     // só-servidor (Worker bypassa via conta de serviço)
+    // Kronos genérico (04/12/2026): só o RÓTULO do ramo (Posto × Local), publicado pelo master,
+    // para o app do colaborador. Nada sensível aqui. #ramo-atividade
+    match /configuracoes/publico { allow read: if rAuthed(); }
+    match /tenants/{t}/configuracoes/publico { allow read: if meuTenant(t); }
     match /mfa/{d}            { allow read, write: if false; }
     match /users/{d}          { allow read, write: if false; }
     match /users/{d}/{r=**}   { allow read, write: if false; }
@@ -191,11 +195,6 @@ service cloud.firestore {
     // saíram daqui (têm regra própria acima, com leitura do colaborador dono).
     // 'tenants' SAIU daqui (MT-3). MT-4: rStaff() barra token COM tenantId — um
     // cliente NÃO alcança operator/* (lista/cobranças) nem dados da raiz.
-    // Kronos genérico (04/12/2026): só o RÓTULO do ramo (Posto × Local), publicado pelo master, para o
-    // app do colaborador. Nada sensível aqui (a configuração da empresa continua só staff). #ramo-atividade
-    match /configuracoes/publico {
-      allow read: if rAuthed();
-    }
     match /{col}/{id} {
       allow read, write: if rStaff()
         && !(col in ['mfa','users','tenants','payrolls','documentos','atestados','comunicacoes',
@@ -340,9 +339,6 @@ service cloud.firestore {
       match /users/{d}/{r=**} { allow read, write: if false; }
       // demais coleções de gestão do tenant — só staff DO tenant ('saidas'/'disciplina'
       // saíram daqui, têm regra própria acima com leitura do colaborador dono).
-      match /configuracoes/publico {          // rótulo do ramo para o app do colaborador. #ramo-atividade
-        allow read: if meuTenant(t);
-      }
       match /{col}/{id} {
         allow read, write: if meuTenant(t) && isStaff()
           && !(col in ['mfa','users','payrolls','documentos','atestados','comunicacoes',

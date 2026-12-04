@@ -209,6 +209,8 @@
     if (btn && btn.dataset.drgBusy === '1' && !opts.jaArmado) return;
     var alvo = (armado && armado.btn === btn) ? armado : (btn ? armar(btn) : null);
     if (alvo) { clearTimeout(alvo.timer); alvo.pendentes++; travar(alvo); }
+    // acao longa com estimativa (regra nº 1): { texto: '⏳ Transmitindo... aguarde ~15s' }
+    if (alvo && opts.texto && alvo.textoTrocado) alvo.btn.textContent = opts.texto;
     if (opts.msg) drgMsgLimpa(opts.msg);
     try {
       var retorno = await acao();

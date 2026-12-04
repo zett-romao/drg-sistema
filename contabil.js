@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.6.0';
+  const VERSAO_TELA = '0.7.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -47,7 +47,7 @@
     const sec = document.createElement('section');
     sec.id = 'section-kcontabil'; sec.className = 'section';
     sec.innerHTML = `
-      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro e cobrança (F1) · tela ${VERSAO_TELA}</p></div></div>
+      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança e NFS-e (F1) · tela ${VERSAO_TELA}</p></div></div>
       <div class="kc-abas" id="kc-abas"></div>
       <div id="kc-corpo"></div>
       <div class="modal-overlay hidden" id="kc-modal" onclick="if(event.target===this)KCont.fechar()">
@@ -557,8 +557,9 @@
       <td>${esc(l.descricao)}<br><small>${esc(l.categoria)}${l.fornecedor ? ' · ' + esc(l.fornecedor) : ''}</small></td>
       <td style="white-space:nowrap">${brl(l.valorC)}${l.situacao === 'vencido' && l.tipo === 'receber' ? `<br><small style="color:#B71C1C">${brl(l.atualizado.totalC)} hoje</small>` : ''}</td>
       <td>${sitBadge(l)}${l.pagoEm ? `<br><small>${dBR(l.pagoEm)} · ${brl(l.valorPagoC)}${l.forma ? ' · ' + esc(l.forma) : ''}</small>` : ''}
-        ${l.cobranca ? `<br><a href="#" class="kc-cob" onclick="event.preventDefault();KCont.verCobranca(${l.id})">🧾 cobrança ${esc({ emitido: 'emitida', pago: 'paga', vencido: 'vencida', cancelado: 'cancelada', estornado: 'estornada', aguardando_remessa: 'aguardando remessa', remetido: 'enviada ao banco', registrado: 'registrada no banco', rejeitado: 'rejeitada pelo banco' }[l.cobranca.status] || l.cobranca.status)}</a>` : ''}</td>
-      ${ed ? `<td><div class="kc-linha-btns">${l.pagoEm ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.motivo(${l.id},'estornar')">Estornar</button>`
+        ${l.cobranca ? `<br><a href="#" class="kc-cob" onclick="event.preventDefault();KCont.verCobranca(${l.id})">🧾 cobrança ${esc({ emitido: 'emitida', pago: 'paga', vencido: 'vencida', cancelado: 'cancelada', estornado: 'estornada', aguardando_remessa: 'aguardando remessa', remetido: 'enviada ao banco', registrado: 'registrada no banco', rejeitado: 'rejeitada pelo banco' }[l.cobranca.status] || l.cobranca.status)}</a>` : ''}
+        ${l.nfse ? `<br><a href="#" class="kc-cob" onclick="event.preventDefault();KCont.verNfse(${l.id})" style="${['rejeitada', 'erro'].includes(l.nfse.status) ? 'color:#B71C1C' : ''}">🧾 NFS-e ${l.nfse.status === 'autorizada' ? (l.nfse.numero ? 'nº ' + esc(l.nfse.numero) : 'autorizada') : esc({ rejeitada: 'rejeitada — ver motivo', erro: 'sem resposta — ver', enviando: 'transmitindo', cancelada: 'cancelada' }[l.nfse.status] || l.nfse.status)}${l.nfse.tpAmb === 2 ? ' (teste)' : ''}</a>` : ''}</td>
+      ${ed ? `<td><div class="kc-linha-btns">${l.tipo === 'receber' && l.empresaId && !l.canceladoEm && (!l.nfse || ['rejeitada', 'erro', 'cancelada'].includes(l.nfse.status)) ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.emitirNfse(this,${l.id})">🧾 ${l.nfse && l.nfse.status === 'erro' ? 'Tentar NFS-e de novo' : 'Emitir NFS-e'}</button>` : ''}${l.pagoEm ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.motivo(${l.id},'estornar')">Estornar</button>`
         : `${l.tipo === 'receber' && l.empresaId && !l.cobranca ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.cobrar(this,${l.id})"><i class="fa-solid fa-paper-plane"></i> Cobrar</button>` : ''}
            <button type="button" class="btn btn-sm btn-primary" onclick="KCont.baixar(${l.id},'financeiro')">Baixar</button>
            <button type="button" class="btn btn-sm btn-outline" onclick="KCont.motivo(${l.id},'cancelar')">Cancelar</button>`}</div></td>` : ''}</tr>`).join('');
@@ -592,6 +593,15 @@
           <button type="button" class="btn btn-outline" onclick="KCont.regua()"><i class="fa-solid fa-bell"></i> Régua de lembretes</button>
         </div>
         <div id="kf-cob-msg" class="form-msg kc-msg"></div>
+      </div>
+      <div class="card" style="padding:16px;margin:0 0 14px">
+        <b>🧾 NFS-e do honorário</b> <small>— pelo Emissor Nacional, assinada com o certificado A1 do escritório</small>
+        <div class="kc-acoes">
+          ${ed ? `<input type="month" id="kf-nf-comp" value="${compHoje()}" style="min-height:40px">
+          <button type="button" class="btn btn-primary" onclick="KCont.loteNfse(this)"><i class="fa-solid fa-file-invoice"></i> Emitir NFS-e do mês</button>` : ''}
+          <button type="button" class="btn btn-outline" onclick="KCont.configNfse()"><i class="fa-solid fa-gear"></i> Configurar NFS-e</button>
+        </div>
+        <div id="kf-nf-msg" class="form-msg kc-msg"></div>
       </div>
       <div class="card" style="padding:16px"><b>Fluxo de caixa</b> <small>— realizado até hoje; previsto = em aberto + honorários ainda não gerados</small>
         ${fl.saldoInicialData ? '' : '<div class="kc-aviso" style="margin-top:8px">Informe o saldo inicial do caixa para o saldo acumulado ficar certo.</div>'}
@@ -937,6 +947,145 @@
       <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.regua()">Voltar</button></div>`);
   }
 
+
+  /* ══════════ NFS-e DO HONORÁRIO (Emissor Nacional) ══════════ */
+  const AMB = (tp) => (tp === 1 ? '<span class="kc-badge" style="background:#FFEBEE;color:#B71C1C">PRODUÇÃO</span>' : '<span class="kc-badge off">TESTE — sem valor fiscal</span>');
+  async function configNfse() {
+    let r; try { r = await req('GET', '/nfse/config'); } catch (e) { return modal('NFS-e', erroCard(e.message)); }
+    K.nfse = r;
+    const n = r.nfse, resp = K.eu && K.eu.responsavel, ib = n.ibscbs || {};
+    const ck = r.checklist.itens.map((i) => `<li style="color:${i.ok ? '#1B5E20' : '#B71C1C'}">${i.ok ? '✓' : '✗'} ${esc(i.texto)}${i.detalhe ? `<br><small>${esc(i.detalhe)}</small>` : ''}</li>`).join('');
+    const sel = (id, ops, v) => `<select id="${id}">${Object.entries(ops).map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+    const dis = resp ? '' : 'disabled';
+    modal('<i class="fa-solid fa-file-invoice"></i> NFS-e do honorário', `
+      <p>Ambiente: ${AMB(n.tpAmb)}</p>
+      <ul class="kc-previa" style="list-style:none;padding-left:0">${ck}</ul>
+      ${resp ? '' : '<p class="kc-ajuda">Só o responsável altera a configuração da NFS-e.</p>'}
+      <h4 class="kc-sub">1. Certificado A1 do escritório (e-CNPJ)</h4>
+      ${n.certificado ? `<p class="kc-ajuda">No cofre 🔐: <b>${esc(n.certificado.titular)}</b> — válido até ${dBR(n.certificado.validade)}</p>` : '<p class="kc-ajuda">Ainda não enviado. A Sefin exige que a nota seja assinada pelo próprio escritório (procuração não serve na API).</p>'}
+      ${resp ? `<div class="form-row"><div class="form-group"><label>Arquivo .pfx / .p12</label><input type="file" id="kn-pfx" accept=".pfx,.p12"></div>
+        <div class="form-group"><label>🔐 Senha do certificado</label><input type="password" id="kn-pfx-senha" autocomplete="new-password"></div></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.salvarCertNfse(this)"><i class="fa-solid fa-lock"></i> Guardar certificado no cofre</button></div>` : ''}
+      <h4 class="kc-sub">2. Dados do emitente</h4>
+      <div class="form-row"><div class="form-group"><label>CNPJ do escritório</label><input id="kn-cnpj" value="${esc(n.cnpj)}" ${dis} placeholder="vem do certificado"></div>
+        <div class="form-group"><label>Inscrição municipal</label><input id="kn-im" value="${esc(n.im)}" ${dis}></div></div>
+      <div class="form-row"><div class="form-group"><label>Município — código IBGE (7 dígitos)</label><input id="kn-cmun" value="${esc(n.cMun)}" ${dis} placeholder="ex.: 3550308 São Paulo"></div>
+        <div class="form-group"><label>Regime no Simples</label>${sel('kn-simples', { '': '— escolha —', ...r.simples }, n.simples)}</div></div>
+      <div class="form-row"><div class="form-group"><label>% aproximado de tributos do Simples (ME/EPP)</label><input id="kn-ptot" value="${n.pTotTribSN == null ? '' : String(n.pTotTribSN).replace('.', ',')}" ${dis} placeholder="alíquota efetiva do DAS, ex.: 6,5"></div>
+        <div class="form-group"><label>Apuração no Simples</label>${sel('kn-regsn', { 1: 'Tributos federais e municipal pelo Simples', 2: 'Federais pelo Simples, ISS fora', 3: 'Federais e municipal fora do Simples' }, n.regimeSN)}</div></div>
+      <h4 class="kc-sub">3. Serviço</h4>
+      <div class="form-row"><div class="form-group"><label>Código nacional do serviço (cTribNac)</label><input id="kn-cod" value="${esc(n.codServico)}" ${dis}><small>171901 = contabilidade (LC 116, item 17.19)</small></div>
+        <div class="form-group"><label>NBS (opcional)</label><input id="kn-nbs" value="${esc(n.nbs)}" ${dis}></div></div>
+      <div class="form-group"><label>Descrição padrão (vai antes da descrição do lançamento)</label><input id="kn-desc" value="${esc(n.descricaoPadrao)}" ${dis}></div>
+      <div class="form-row"><div class="form-group"><label>Série da DPS</label><input id="kn-serie" value="${esc(n.serie)}" ${dis}></div>
+        <div class="form-group"><label>Próximo número da DPS (${n.tpAmb === 1 ? 'produção' : 'teste'})</label><input id="kn-prox" type="number" min="1" value="${n.proximoNumero}" ${dis}><small>Só sobe. Ajuste se o escritório já emitiu DPS nesta série por outro sistema.</small></div></div>
+      <details><summary class="kc-ajuda">IBS/CBS (reforma tributária) — opcional; confira com a tabela oficial antes de preencher</summary>
+        <div class="form-row"><div class="form-group"><label>cIndOp</label><input id="kn-indop" value="${esc(ib.indOp)}" ${dis}></div>
+          <div class="form-group"><label>CST</label><input id="kn-cst" value="${esc(ib.cst)}" ${dis}></div>
+          <div class="form-group"><label>cClassTrib</label><input id="kn-cct" value="${esc(ib.cClassTrib)}" ${dis}></div></div></details>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes">
+        ${resp ? `<button type="button" class="btn btn-primary" onclick="KCont.salvarConfigNfse(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
+        ${n.tpAmb === 1 ? '<button type="button" class="btn btn-outline" onclick="KCont.ambienteNfse(this,\'teste\')">Voltar para TESTE</button>'
+          : '<button type="button" class="btn btn-outline" style="color:#C62828;border-color:#C62828" onclick="KCont.producaoNfse()">Ligar PRODUÇÃO</button>'}` : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Fechar</button>
+      </div>`);
+  }
+  async function salvarCertNfse(btn) {
+    const f = document.getElementById('kn-pfx').files[0];
+    try {
+      await drgSubmit(btn, async () => {
+        if (!f) throw new Error('Escolha o arquivo do certificado (.pfx ou .p12).');
+        return (await req('PUT', '/nfse/certificado', { pfx: await lerArquivo64(f), senha: document.getElementById('kn-pfx-senha').value })).mensagem;
+      }, { msg: 'kc-msg', depois: seAberto(configNfse), espera: 1500 });
+    } catch (_) {}
+  }
+  async function salvarConfigNfse(btn) {
+    const g = (i) => document.getElementById(i).value;
+    const corpoReq = { cnpj: g('kn-cnpj'), im: g('kn-im'), cMun: g('kn-cmun'), simples: g('kn-simples'), pTotTribSN: g('kn-ptot'), regimeSN: g('kn-regsn'),
+      codServico: g('kn-cod'), nbs: g('kn-nbs'), descricaoPadrao: g('kn-desc'), serie: g('kn-serie'), ibscbs: { indOp: g('kn-indop'), cst: g('kn-cst'), cClassTrib: g('kn-cct') } };
+    if (Number(g('kn-prox')) !== (K.nfse && K.nfse.nfse.proximoNumero)) corpoReq.proximoNumero = Number(g('kn-prox'));
+    try { await drgSubmit(btn, async () => (await req('PUT', '/nfse/config', corpoReq)).mensagem, { msg: 'kc-msg', depois: seAberto(configNfse), espera: 1500 }); } catch (_) {}
+  }
+  async function ambienteNfse(btn, ambiente) {
+    try { await drgSubmit(btn, async () => (await req('PUT', '/nfse/ambiente', { ambiente, confirmacao: ambiente === 'producao' ? document.getElementById('knp-conf').value : '' })).mensagem,
+      { msg: 'kc-msg', depois: seAberto(configNfse), espera: 1500 }); btn.disabled = true; } catch (_) {}
+  }
+  function producaoNfse() {
+    modal('💰 NFS-e em PRODUÇÃO', `
+      <p>A partir daqui, as notas emitidas são <b>reais</b>: têm valor fiscal, geram ISS e vão para o cliente.</p>
+      <p class="kc-ajuda">O checklist exige ao menos uma nota autorizada no ambiente de teste.</p>
+      <div class="form-group"><label>Digite <b>PRODUCAO</b> para confirmar</label><input id="knp-conf" autocomplete="off"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.configNfse()">Voltar</button>
+        <button type="button" class="btn btn-primary" style="background:#C62828;border-color:#C62828" onclick="KCont.ambienteNfse(this,'producao')">Ligar produção</button></div>`);
+  }
+  async function emitirNfse(btn, id) {
+    const l = (K.lanc || []).find((x) => x.id === id) || {};
+    if (!(await drgConfirmar(`Emitir a NFS-e de ${esc(l.descricao || '')} (${brl(l.valorC)}) para ${esc(l.empresa || 'o cliente')}?`, { ok: 'Emitir' }))) return;
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', '/nfse/emitir', { lancamentoId: id }); return r.mensagem; }, { msg: 'kf-nf-msg', texto: '⏳ Transmitindo à Sefin... aguarde ~15s' }); }
+    catch (e) { await telaFinanceiro(); drgMsg('kf-nf-msg', 'erro', e.message); const m = document.getElementById('kf-nf-msg'); if (m) m.scrollIntoView({ block: 'center' }); return; }
+    await telaFinanceiro(); drgMsg('kf-nf-msg', 'ok', r.mensagem); verNfse(id);
+  }
+  async function loteNfse(btn) {
+    const comp = document.getElementById('kf-nf-comp').value;
+    if (!(await drgConfirmar(`Emitir a NFS-e de todos os títulos a receber de ${cBR(comp)} que ainda não têm nota?`, { ok: 'Emitir' }))) return;
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', '/nfse/lote', { competencia: comp }); return r.mensagem; }, { msg: 'kf-nf-msg', texto: '⏳ Emitindo... aguarde (~10s por nota)' }); } catch (_) { return; }
+    await telaFinanceiro();
+    drgMsg('kf-nf-msg', r.rejeitadas.length || r.erros.length ? 'erro' : 'ok', r.mensagem);
+  }
+  function verNfse(id) {
+    const l = (K.lanc || []).find((x) => x.id === id); if (!l || !l.nfse) return;
+    const n = l.nfse, ed = pode('financeiro');
+    const erros = (n.erros || []).map((e) => `<li>${esc(e.codigo)} ${esc(e.descricao)}${e.complemento ? ` <small>(${esc(e.complemento)})</small>` : ''}</li>`).join('');
+    modal('🧾 NFS-e', `
+      <p><b>${esc(n.tomador)}</b> · ${brl(n.valorC)} · competência ${cBR(n.competencia)}<br>${AMB(n.tpAmb)} <span class="kc-badge ${n.status === 'autorizada' ? '' : 'off'}">${esc(n.status)}</span></p>
+      ${n.numero ? `<p>Número: <b>${esc(n.numero)}</b> · DPS série ${esc(n.serie)} nº ${n.nDps}</p>` : `<p class="kc-ajuda">DPS série ${esc(n.serie)} nº ${n.nDps}</p>`}
+      ${n.chave ? `<div class="form-group"><label>Chave de acesso</label><div class="kc-copia"><input id="kc-nf-chave" readonly value="${esc(n.chave)}"><button type="button" class="btn btn-outline" onclick="KCont.copiar('kc-nf-chave',this)">Copiar</button></div></div>` : ''}
+      <p class="kc-ajuda">${esc(n.descricao)}</p>
+      ${erros ? `<div class="kc-aviso" style="background:#FFEBEE;color:#B71C1C;border-left-color:#C62828">${n.status === 'erro' ? 'A Sefin não confirmou a resposta. Ao tentar de novo, o sistema consulta antes de reenviar — não duplica.' : 'Motivo da recusa (corrija o cadastro e emita de novo):'}<ul>${erros}</ul></div>` : ''}
+      ${n.status === 'cancelada' ? `<div class="kc-aviso">Cancelada ${dBR(n.canceladaEm)} — ${esc(n.motivoCancelamento)}</div>` : ''}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes">
+        ${n.chave ? `<button type="button" class="btn btn-outline" onclick="KCont.baixarNfse(this,${n.id},'danfse')"><i class="fa-solid fa-file-pdf"></i> DANFSe (PDF)</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.baixarNfse(this,${n.id},'xml')"><i class="fa-solid fa-file-code"></i> XML</button>` : ''}
+        ${ed && n.status === 'autorizada' ? `<button type="button" class="btn btn-outline" style="color:#C62828;border-color:#C62828" onclick="KCont.cancelarNfse(${l.id})">Cancelar nota</button>` : ''}
+        <button type="button" class="btn btn-primary" onclick="KCont.fechar()">Fechar</button>
+      </div>`);
+  }
+  function cancelarNfse(lid) {
+    const l = (K.lanc || []).find((x) => x.id === lid); if (!l || !l.nfse) return;
+    const mot = (K.nfse && K.nfse.motivos) || { 1: 'Erro na emissão', 2: 'Serviço não prestado', 9: 'Outros' };
+    modal('Cancelar NFS-e', `
+      <p>Nota <b>${esc(l.nfse.numero || l.nfse.nDps)}</b> de ${esc(l.nfse.tomador)} — ${brl(l.nfse.valorC)}.</p>
+      <div class="form-group"><label>Motivo</label><select id="knc-mot">${Object.entries(mot).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Explique (mínimo 15 caracteres)</label><textarea id="knc-txt" rows="3" maxlength="255"></textarea></div>
+      <p class="kc-ajuda">O título a receber continua como está — cancele ou ajuste o lançamento à parte, se for o caso.</p>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.verNfse(${lid})">Voltar</button>
+        <button type="button" class="btn btn-primary" style="background:#C62828;border-color:#C62828" onclick="KCont.confirmarCancNfse(this,${l.nfse.id})">Cancelar na Sefin</button></div>`);
+  }
+  async function confirmarCancNfse(btn, id) {
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', `/nfse/${id}/cancelar`, { cMotivo: document.getElementById('knc-mot').value, xMotivo: document.getElementById('knc-txt').value }); return r.mensagem; }, { msg: 'kc-msg', texto: '⏳ Cancelando na Sefin... aguarde' }); } catch (_) { return; }
+    fechar(); await telaFinanceiro(); drgMsg('kf-nf-msg', 'ok', r.mensagem);
+  }
+  async function baixarNfse(btn, id, tipo) {
+    try {
+      await drgSubmit(btn, async () => {
+        const fu = firebase.auth().currentUser;
+        const r = await fetch(`${api()}/contabil/api/nfse/${id}/${tipo}`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+        const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || `nfse_${id}.${tipo === 'xml' ? 'xml' : 'pdf'}`;
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = nome;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        return 'Arquivo baixado.';
+      }, { msg: 'kc-msg', texto: tipo === 'danfse' ? '⏳ Buscando o PDF oficial... aguarde' : undefined });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
@@ -947,6 +1096,7 @@
     cobrar, copiar, verCobranca, emitirLote, sincronizar, contasCobranca, novaConta, camposConta, salvarConta, testarConta, acaoConta, ambienteConta, confirmarProducao,
     remessa, retorno, arquivos, baixarArquivo,
     regua, salvarCanalRegua, testarRegua, salvarRegua, rodarRegua, historicoRegua,
+    configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
   };
   const showOriginal = window.showSection;

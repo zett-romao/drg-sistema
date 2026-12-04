@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.7.0';
+  const VERSAO_TELA = '0.8.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -47,7 +47,7 @@
     const sec = document.createElement('section');
     sec.id = 'section-kcontabil'; sec.className = 'section';
     sec.innerHTML = `
-      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança e NFS-e (F1) · tela ${VERSAO_TELA}</p></div></div>
+      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança, NFS-e e operacional (F1–F2) · tela ${VERSAO_TELA}</p></div></div>
       <div class="kc-abas" id="kc-abas"></div>
       <div id="kc-corpo"></div>
       <div class="modal-overlay hidden" id="kc-modal" onclick="if(event.target===this)KCont.fechar()">
@@ -115,6 +115,7 @@
     const ar = (K.eu && K.eu.acesso && K.eu.acesso.areas) || {};
     if (ar.honorarios) lst.push(['honorarios', 'fa-file-invoice-dollar', 'Honorários']);
     if (ar.financeiro) lst.push(['financeiro', 'fa-sack-dollar', 'Financeiro']);
+    if (ar.operacional) lst.push(['operacional', 'fa-list-check', 'Operacional']);
     if (K.eu && K.eu.responsavel) lst.push(['acessos', 'fa-user-lock', 'Acessos'], ['auditoria', 'fa-link', 'Auditoria']);
     document.getElementById('kc-abas').innerHTML = lst.map(([k, i, t]) =>
       `<button type="button" class="btn ${K.aba === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.aba('${k}')"><i class="fa-solid ${i}"></i> ${t}</button>`).join('');
@@ -132,11 +133,12 @@
     try { K.eu = await req('GET', '/eu'); } catch (e) { abas(); return corpo(erroCard(e.message)); }
     const ar = (K.eu.acesso && K.eu.acesso.areas) || {};
     if ((K.aba === 'acessos' || K.aba === 'auditoria') && !K.eu.responsavel) K.aba = 'empresas';
-    if ((K.aba === 'honorarios' && !ar.honorarios) || (K.aba === 'financeiro' && !ar.financeiro)) K.aba = 'empresas';
+    if ((K.aba === 'honorarios' && !ar.honorarios) || (K.aba === 'financeiro' && !ar.financeiro) || (K.aba === 'operacional' && !ar.operacional)) K.aba = 'empresas';
     abas();
     if (K.aba === 'empresas') return telaEmpresas();
     if (K.aba === 'honorarios') return telaHonorarios();
     if (K.aba === 'financeiro') return telaFinanceiro();
+    if (K.aba === 'operacional') return telaOperacional();
     if (K.aba === 'acessos') return telaAcessos();
     return telaAuditoria();
   }
@@ -147,6 +149,7 @@
     catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('empresas')) return;
     const resp = K.eu.responsavel;
+    const temOp = !!(((K.eu.acesso || {}).areas || {}).operacional);
     const linhas = K.empresas.map((e) => `<tr>
         <td><b>${esc(e.razaoSocial)}</b>${e.nomeFantasia ? `<br><small>${esc(e.nomeFantasia)}</small>` : ''}</td>
         <td style="white-space:nowrap">${esc(fmtCnpj(e.cnpj))}</td>
@@ -155,18 +158,20 @@
         <td>${e.ativa ? '<span class="kc-badge">ativa</span>' : '<span class="kc-badge off">desativada</span>'}
           <span class="kc-badge" title="${esc((K.eu.modos || {})[e.modoContabil] || '')}">${{ interna: 'contab. interna', externa: 'contab. externa', ambas: 'interna + externa' }[e.modoContabil] || 'contab. interna'}</span>
           ${(e.pendencias || []).length ? `<br><a href="#" class="kc-pend" onclick="event.preventDefault();KCont.editar(${e.id},'kc-rt-nome')" title="${esc(e.pendencias.join('\n'))}">⚠ ${e.pendencias.length} pendência(s)</a>` : ''}</td>
-        ${resp ? `<td><div class="kc-linha-btns">
-          <button type="button" class="btn btn-sm btn-outline" onclick="KCont.editar(${e.id})"><i class="fa-solid fa-pen"></i> Editar</button>
-          <button type="button" class="btn btn-sm btn-outline" onclick="KCont.ativar(this,${e.id},${!e.ativa})">${e.ativa ? '<i class="fa-solid fa-box-archive"></i> Desativar' : '<i class="fa-solid fa-rotate-left"></i> Reativar'}</button>
+        ${resp || temOp ? `<td><div class="kc-linha-btns">
+          ${temOp ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.obrigacoesEmpresa(${e.id})"><i class="fa-solid fa-calendar-check"></i> Obrigações</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="KCont.portalEmpresa(${e.id})"><i class="fa-solid fa-door-open"></i> Portal e docs</button>` : ''}
+          ${resp ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.editar(${e.id})"><i class="fa-solid fa-pen"></i> Editar</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="KCont.ativar(this,${e.id},${!e.ativa})">${e.ativa ? '<i class="fa-solid fa-box-archive"></i> Desativar' : '<i class="fa-solid fa-rotate-left"></i> Reativar'}</button>` : ''}
         </div></td>` : ''}</tr>`).join('');
     corpo(`<div class="card" style="padding:16px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <b>${K.empresas.length} empresa(s)</b>
         <label style="font-weight:400"><input type="checkbox" ${K.inativas ? 'checked' : ''} onchange="KCont.inativas(this.checked)"> mostrar desativadas</label>
       </div>
-      ${K.empresas.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Razão social</th><th>CNPJ</th><th>Regime</th><th>UF</th><th>Situação</th>${resp ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`
+      ${K.empresas.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Razão social</th><th>CNPJ</th><th>Regime</th><th>UF</th><th>Situação</th>${resp || temOp ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`
         : `<div class="kc-vazio">Nenhuma empresa ${resp ? 'cadastrada ainda.' : 'liberada para você.'}</div>`}
-      ${resp ? '<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.editar(0)"><i class="fa-solid fa-plus"></i> Nova empresa</button></div>' : ''}
+      ${resp ? '<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.editar(0)"><i class="fa-solid fa-plus"></i> Nova empresa</button><button type="button" class="btn btn-outline" onclick="KCont.importar()"><i class="fa-solid fa-file-csv"></i> Importar planilha</button></div>' : ''}
     </div>`);
   }
 
@@ -177,7 +182,11 @@
   }
   function fechar() { document.getElementById('kc-modal').classList.add('hidden'); }
   /* 🔒 recarregar o modal DEPOIS de um tempo só se ele ainda estiver aberto — senão "Fechar" reabria sozinho (achado no teste de tela) */
-  const seAberto = (fn) => () => { const m = document.getElementById('kc-modal'); if (m && !m.classList.contains('hidden')) fn(); };
+  /* 🔒 …e só se ainda for O MESMO modal: salvar a régua e abrir logo a NFS-e fazia a régua pintar POR CIMA da NFS-e (achado no teste de tela, F2) */
+  const seAberto = (fn) => {
+    const titulo = (document.getElementById('kc-modal-titulo') || {}).innerHTML;
+    return () => { const m = document.getElementById('kc-modal'); if (m && !m.classList.contains('hidden') && document.getElementById('kc-modal-titulo').innerHTML === titulo) fn(); };
+  };
 
   function editar(id, focar) {
     const e = K.empresas.find((x) => x.id === id) || {};
@@ -223,6 +232,9 @@
       <label class="kc-check"><input type="checkbox" id="kc-anjo" ${e.investidorAnjo ? 'checked' : ''}> Simples com aporte de investidor-anjo (passa a ter ECD)</label>
       <label class="kc-check"><input type="checkbox" id="kc-lcaixa" ${e.livroCaixa ? 'checked' : ''}> Lucro Presumido que optou pelo livro caixa (fica sem ECD)</label>
       <label class="kc-check"><input type="checkbox" id="kc-obrecd" ${e.obrigadaEcd ? 'checked' : ''}> Imune/isenta obrigada à ECD</label>
+      <label class="kc-check"><input type="checkbox" id="kc-emp" ${e.temEmpregados ? 'checked' : ''}> Tem empregados (eSocial, FGTS, DCTFWeb)</label>
+      <label class="kc-check"><input type="checkbox" id="kc-icms" ${e.contribuinteIcms ? 'checked' : ''}> Contribuinte do ICMS (fora do Simples: guia e EFD ICMS/IPI)</label>
+      <label class="kc-check"><input type="checkbox" id="kc-iss" ${e.prestaServicoIss ? 'checked' : ''}> Presta serviço com ISS próprio (fora do Simples: guia municipal)</label>
       <p class="kc-ajuda">O Kronos faz tudo sozinho. O contador só é exigido nos atos que a lei reserva a ele: escrituração e balanço/DRE (CC arts. 1.182 e 1.184), ECD e ECF conforme o regime (IN RFB 2.003 e 2.004/2021) e a DECORE (Res. CFC 1.777/2025). O MEI é dispensado. O responsável técnico pode ser o próprio contador externo.</p>
       <div class="form-row">
         <div class="form-group"><label>Responsável técnico (contador)</label><input id="kc-rt-nome" value="${esc(rt.nome || '')}" placeholder="nome"></div>
@@ -264,6 +276,7 @@
       codMunicipioIbge: g('kc-ibge'), email: g('kc-email'), telefone: g('kc-tel'), responsavel: g('kc-resp'), observacoes: g('kc-obs'),
       modoContabil: g('kc-modo') || 'interna',
       investidorAnjo: !!(document.getElementById('kc-anjo') || {}).checked, livroCaixa: !!(document.getElementById('kc-lcaixa') || {}).checked, obrigadaEcd: !!(document.getElementById('kc-obrecd') || {}).checked,
+      temEmpregados: !!(document.getElementById('kc-emp') || {}).checked, contribuinteIcms: !!(document.getElementById('kc-icms') || {}).checked, prestaServicoIss: !!(document.getElementById('kc-iss') || {}).checked,
       responsavelTecnico: { nome: g('kc-rt-nome'), crc: g('kc-rt-crc'), cpf: g('kc-rt-cpf'), email: g('kc-rt-email'),
         temCertificado: !!(document.getElementById('kc-rt-cert') || {}).checked, externo: !!(document.getElementById('kc-rt-ext') || {}).checked },
       contadorExterno: { escritorio: g('kc-ce-nome'), email: g('kc-ce-email'), telefone: g('kc-ce-tel') } };
@@ -303,6 +316,7 @@
     corpo(`<div class="card" style="padding:16px">
       <p style="margin:0 0 10px;color:var(--text-muted)">O master do Kronos é o responsável e vê tudo. Os demais usuários só entram no Contábil com o acesso definido aqui: quais empresas e, em cada área, <b>só ver</b> ou <b>ver e editar</b>.</p>
       ${users.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Usuário</th><th>Empresas</th><th>Áreas</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>` : '<div class="kc-vazio">Nenhum usuário além do master.</div>'}
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.chavesApi()"><i class="fa-solid fa-key"></i> Integrações (API)</button></div>
     </div>`);
   }
   function acesso(uid) {
@@ -1086,6 +1100,341 @@
     } catch (_) {}
   }
 
+
+  /* ══════════ F2 — OPERACIONAL: tarefas, calendário de obrigações, documentos, portal ══════════ */
+  K.op = { de: null, ate: null, status: 'aberta', responsavel: '', empresa: '' };
+  const nomeDe = (uid) => {
+    if (!uid) return '—';
+    const e = (K.equipe || []).find((x) => x.uid === uid);
+    const u = ((window.Auth && Auth.users) || []).find((x) => String(x.id) === uid || x.username === uid);
+    return (e && e.nome) || (u && (u.name || u.username)) || uid;
+  };
+  async function carregarEquipe() {
+    if (K.equipe) return;
+    try { K.equipe = (await req('GET', '/equipe')).equipe || []; } catch (_) { K.equipe = []; }
+    for (const u of ((window.Auth && Auth.users) || [])) { const id = String(u.id || u.username); if (!K.equipe.some((x) => x.uid === id)) K.equipe.push({ uid: id, nome: u.name || u.username }); }
+  }
+  const selResp = (id, atual) => `<select id="${id}"><option value="">— ninguém —</option>${(K.equipe || []).map((u) => `<option value="${esc(u.uid)}" ${u.uid === atual ? 'selected' : ''}>${esc(u.nome || u.uid)}</option>`).join('')}</select>`;
+  const selEmp = (id, atual, vazio) => `<select id="${id}"><option value="">${vazio || '— geral do escritório —'}</option>${(K.empresas || []).map((e) => `<option value="${e.id}" ${String(e.id) === String(atual) ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select>`;
+  const somaDiasISO = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+
+  async function telaOperacional() {
+    if (!naAba('operacional')) return;
+    const h = hojeISO();
+    if (!K.op.de) { K.op.de = h.slice(0, 8) + '01'; K.op.ate = somaDiasISO(h, 45); }
+    let pn, ls;
+    try {
+      await carregarEquipe();
+      if (!K.empresas.length) K.empresas = (await req('GET', '/empresas')).empresas || [];
+      const q = `?de=${K.op.de}&ate=${K.op.ate}${K.op.status ? '&status=' + K.op.status : ''}${K.op.responsavel ? '&responsavel=' + encodeURIComponent(K.op.responsavel) : ''}${K.op.empresa ? '&empresa=' + K.op.empresa : ''}`;
+      [pn, ls] = await Promise.all([req('GET', '/operacional/painel'), req('GET', '/tarefas' + q)]);
+    } catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('operacional')) return;
+    K.tarefas = ls.tarefas || [];
+    const ed = pode('operacional');
+    const card = (t, v, sub, cor, click) => `<div class="card kc-kpi" ${click ? `style="cursor:pointer" onclick="${click}" title="clique para ver"` : ''}><small>${t}</small><b style="${cor ? 'color:' + cor : ''}">${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+    const kpis = [
+      card('Atrasadas', pn.atrasadas, pn.atrasadas ? 'clique para ver' : 'nenhuma 👍', pn.atrasadas ? '#B71C1C' : '#1B5E20', pn.atrasadas ? 'KCont.filtroOp(\'atrasadas\')' : ''),
+      card('Vencem hoje', pn.hoje, dBR(h), pn.hoje ? '#E65100' : '', pn.hoje ? 'KCont.filtroOp(\'hoje\')' : ''),
+      card('Próximos 7 dias', pn.semana, '', '', pn.semana ? 'KCont.filtroOp(\'semana\')' : ''),
+      card('Em aberto', pn.abertas, (pn.porResponsavel || []).slice(0, 3).map((r) => `${esc(r.responsavel ? nomeDe(r.responsavel) : "sem responsável")}: ${r.abertas}${r.atrasadas ? ` (${r.atrasadas} atras.)` : ''}`).join(' · ')),
+      card('Arquivos novos do cliente', pn.documentosNovos, pn.documentosNovos ? 'clique para abrir' : 'pelo portal', pn.documentosNovos ? '#0D47A1' : '', pn.documentosNovos ? 'KCont.caixaEntrada()' : ''),
+    ].join('');
+    const st = { aberta: 'em aberto', feita: 'feita', dispensada: 'dispensada' };
+    const linhas = K.tarefas.map((t) => {
+      const atras = t.status === 'aberta' && t.vencimento < h;
+      return `<tr>
+      <td style="white-space:nowrap;${atras ? 'color:#B71C1C;font-weight:700' : t.vencimento === h && t.status === 'aberta' ? 'color:#E65100;font-weight:700' : ''}">${dBR(t.vencimento)}${atras ? '<br><small>atrasada</small>' : ''}</td>
+      <td>${esc(t.empresa || 'Escritório')}</td>
+      <td>${esc(t.titulo)}${t.descricao ? `<br><small>${esc(t.descricao)}</small>` : ''}${t.documentos ? `<br><small>📎 ${t.documentos} anexo(s)</small>` : ''}${t.protocolo ? `<br><small>protocolo ${esc(t.protocolo)}</small>` : ''}${t.status === 'dispensada' && t.observacao ? `<br><small>${esc(t.observacao)}</small>` : ''}</td>
+      <td>${esc(nomeDe(t.responsavel))}</td>
+      <td><span class="kc-badge ${t.status === 'aberta' ? '' : 'off'}">${st[t.status]}</span></td>
+      ${ed ? `<td><div class="kc-linha-btns">${t.status === 'aberta'
+        ? `<button type="button" class="btn btn-sm btn-primary" onclick="KCont.concluirTarefa(${t.id})">✓ Concluir</button>
+           <button type="button" class="btn btn-sm btn-outline" onclick="KCont.editarTarefa(${t.id})">Editar</button>
+           <button type="button" class="btn btn-sm btn-outline" onclick="KCont.dispensarTarefa(${t.id})">Dispensar</button>`
+        : `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.reabrirTarefa(this,${t.id})">Reabrir</button>`}</div></td>` : ''}</tr>`;
+    }).join('');
+    corpo(`<div class="kc-kpis">${kpis}</div>
+      <div class="card" style="padding:16px;margin:14px 0">
+        <div class="kc-filtros">
+          <label>De <input type="date" id="ko-de" value="${K.op.de}"></label>
+          <label>Até <input type="date" id="ko-ate" value="${K.op.ate}"></label>
+          <label>Situação <select id="ko-st"><option value="">todas</option>${Object.entries(st).map(([k, v]) => `<option value="${k}" ${K.op.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+          <label>Responsável ${selResp('ko-resp', K.op.responsavel).replace('— ninguém —', 'todos')}</label>
+          <label>Empresa ${selEmp('ko-emp', K.op.empresa, 'todas')}</label>
+          <button type="button" class="btn btn-outline" onclick="KCont.filtrarOp()"><i class="fa-solid fa-filter"></i> Filtrar</button>
+        </div>
+        ${linhas ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Prazo</th><th>Empresa</th><th>Tarefa</th><th>Responsável</th><th>Situação</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`
+          : '<div class="kc-vazio">Nenhuma tarefa no filtro. Gere as obrigações do mês abaixo.</div>'}
+        <div id="ko-msg" class="form-msg kc-msg"></div>
+      </div>
+      <div class="card" style="padding:16px;margin:0 0 14px">
+        <b>📅 Calendário de obrigações</b> <small>— cada empresa recebe as obrigações do regime dela (ajuste em Empresas → Obrigações); recorrentes entram junto</small>
+        <div class="kc-acoes">
+          ${ed ? `<input type="month" id="ko-mes" value="${compHoje()}" style="min-height:40px">
+          <button type="button" class="btn btn-primary" onclick="KCont.gerarTarefas(this)"><i class="fa-solid fa-calendar-plus"></i> Gerar tarefas do mês</button>
+          <button type="button" class="btn btn-outline" onclick="KCont.novaTarefa()"><i class="fa-solid fa-plus"></i> Nova tarefa</button>` : ''}
+          <button type="button" class="btn btn-outline" onclick="KCont.modelos()"><i class="fa-solid fa-repeat"></i> Tarefas recorrentes</button>
+          <button type="button" class="btn btn-outline" onclick="KCont.caixaEntrada()"><i class="fa-solid fa-inbox"></i> Arquivos do cliente</button>
+        </div>
+        <p class="kc-ajuda">Depois da primeira geração, o servidor gera sozinho todo dia (sem duplicar). Mês de trabalho = o mês em que as guias vencem.</p>
+        <div id="ko-ger-msg" class="form-msg kc-msg"></div>
+      </div>`);
+  }
+  function filtroOp(tipo) {
+    const h = hojeISO();
+    K.op.status = 'aberta';
+    if (tipo === 'atrasadas') { K.op.de = '2000-01-01'; K.op.ate = somaDiasISO(h, -1); }
+    if (tipo === 'hoje') { K.op.de = h; K.op.ate = h; }
+    if (tipo === 'semana') { K.op.de = somaDiasISO(h, 1); K.op.ate = somaDiasISO(h, 7); }
+    telaOperacional();
+  }
+  function filtrarOp() {
+    const g = (i) => document.getElementById(i).value;
+    Object.assign(K.op, { de: g('ko-de'), ate: g('ko-ate'), status: g('ko-st'), responsavel: g('ko-resp'), empresa: g('ko-emp') });
+    telaOperacional();
+  }
+  async function gerarTarefas(btn) {
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', '/tarefas/gerar', { mes: document.getElementById('ko-mes').value }); return r.mensagem; }, { msg: 'ko-ger-msg' }); } catch (_) { return; }
+    await telaOperacional(); drgMsg('ko-ger-msg', 'ok', r.mensagem);
+  }
+  function tarefaDe(id) { return (K.tarefas || []).find((t) => t.id === id) || {}; }
+  function novaTarefa() { editarTarefa(0); }
+  function editarTarefa(id) {
+    const t = id ? tarefaDe(id) : { vencimento: hojeISO() };
+    modal(id ? 'Editar tarefa' : 'Nova tarefa', `
+      <div class="form-group"><label>Tarefa <span class="required">*</span></label><input id="kt-tit" value="${esc(t.titulo || '')}" ${id && t.tipo === 'obrigacao' ? 'readonly' : ''}></div>
+      <div class="form-group"><label>Detalhes</label><textarea id="kt-desc" rows="2">${esc(t.descricao || '')}</textarea></div>
+      <div class="form-row"><div class="form-group"><label>Prazo <span class="required">*</span></label><input type="date" id="kt-venc" value="${esc(t.vencimento || '')}"></div>
+        <div class="form-group"><label>Responsável</label>${selResp('kt-resp', t.responsavel)}</div></div>
+      ${id ? '' : `<div class="form-group"><label>Empresa</label>${selEmp('kt-emp', '')}</div>`}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.salvarTarefa(this,${id || 0})"><i class="fa-solid fa-floppy-disk"></i> Salvar</button></div>`);
+  }
+  async function salvarTarefa(btn, id) {
+    const g = (i) => (document.getElementById(i) || {}).value || '';
+    const c = { titulo: g('kt-tit'), descricao: g('kt-desc'), vencimento: g('kt-venc'), responsavel: g('kt-resp') };
+    if (!id) c.empresaId = g('kt-emp') || null;
+    try { await drgSubmit(btn, async () => (await req(id ? 'PUT' : 'POST', id ? `/tarefas/${id}` : '/tarefas', c)).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaOperacional(); }, espera: 1000 }); btn.disabled = true; } catch (_) {}
+  }
+  function concluirTarefa(id) {
+    const t = tarefaDe(id);
+    modal('✓ Concluir tarefa', `<p><b>${esc(t.titulo)}</b><br><small>${esc(t.empresa || 'Escritório')} · prazo ${dBR(t.vencimento)}</small></p>
+      <div class="form-group"><label>Protocolo / recibo (opcional)</label><input id="kt-prot" placeholder="nº do recibo de entrega"></div>
+      <div class="form-group"><label>Observação</label><input id="kt-obs"></div>
+      ${t.empresaId ? `<div class="form-group"><label>📎 Anexar a guia/recibo (opcional)</label><input type="file" id="kt-arq"></div>
+      <label class="kc-check"><input type="checkbox" id="kt-vis" checked> O cliente vê este arquivo no portal</label>` : ''}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.confirmarConclusao(this,${id})">✓ Concluir</button></div>`);
+  }
+  async function confirmarConclusao(btn, id) {
+    const t = tarefaDe(id); const f = document.getElementById('kt-arq') && document.getElementById('kt-arq').files[0];
+    try {
+      await drgSubmit(btn, async () => {
+        if (f) await req('POST', `/empresas/${t.empresaId}/documentos`, { nome: f.name, conteudo: await lerArquivo64(f), tarefaId: id, visivelCliente: document.getElementById('kt-vis').checked, descricao: t.titulo });
+        return (await req('POST', `/tarefas/${id}/concluir`, { protocolo: document.getElementById('kt-prot').value, observacao: document.getElementById('kt-obs').value })).mensagem;
+      }, { msg: 'kc-msg', depois: () => { fechar(); telaOperacional(); }, espera: 1000 });
+      btn.disabled = true;
+    } catch (_) {}
+  }
+  function dispensarTarefa(id) {
+    const t = tarefaDe(id);
+    modal('Dispensar tarefa', `<p><b>${esc(t.titulo)}</b> — ${esc(t.empresa || 'Escritório')}</p>
+      <div class="form-group"><label>Por quê? <span class="required">*</span></label><input id="kt-mot" placeholder="ex.: sem movimento no mês; empresa dispensada"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.confirmarDispensa(this,${id})">Dispensar</button></div>`);
+  }
+  async function confirmarDispensa(btn, id) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/tarefas/${id}/dispensar`, { motivo: document.getElementById('kt-mot').value })).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaOperacional(); }, espera: 1000 }); btn.disabled = true; } catch (_) {}
+  }
+  async function reabrirTarefa(btn, id) {
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', `/tarefas/${id}/reabrir`, {}); return r.mensagem; }, { msg: 'ko-msg' }); } catch (_) { return; }
+    await telaOperacional(); drgMsg('ko-msg', 'ok', r.mensagem);
+  }
+
+  /* recorrentes */
+  async function modelos() {
+    let r; try { await carregarEquipe(); r = await req('GET', '/modelos'); if (!K.empresas.length) K.empresas = (await req('GET', '/empresas')).empresas || []; } catch (e) { return modal('Tarefas recorrentes', erroCard(e.message)); }
+    const ed = pode('operacional');
+    const lin = (r.modelos || []).map((m) => `<tr><td>dia ${m.dia}</td><td>${esc(m.titulo)}</td><td>${esc(m.empresa || 'Escritório')}</td><td>${esc(nomeDe(m.responsavel))}</td>
+      <td>${ed ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.ativarModelo(this,${m.id},${!m.ativo})">${m.ativo ? 'Desativar' : 'Reativar'}</button>` : (m.ativo ? 'ativa' : 'desativada')}</td></tr>`).join('');
+    modal('<i class="fa-solid fa-repeat"></i> Tarefas recorrentes', `
+      <p class="kc-ajuda">Entram todo mês na geração, no dia escolhido (ex.: fechar folha dia 25, conciliar banco dia 5).</p>
+      ${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Quando</th><th>Tarefa</th><th>Empresa</th><th>Responsável</th><th></th></tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nenhuma ainda.</div>'}
+      ${ed ? `<h4 class="kc-sub">Nova recorrente</h4>
+      <div class="form-row"><div class="form-group"><label>Tarefa</label><input id="km-tit"></div><div class="form-group"><label>Dia do mês</label><input id="km-dia" type="number" min="1" max="31" value="5"></div></div>
+      <div class="form-row"><div class="form-group"><label>Empresa</label>${selEmp('km-emp', '')}</div><div class="form-group"><label>Responsável</label>${selResp('km-resp', '')}</div></div>` : ''}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes">${ed ? '<button type="button" class="btn btn-primary" onclick="KCont.salvarModelo(this)"><i class="fa-solid fa-plus"></i> Criar recorrente</button>' : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Fechar</button></div>`);
+  }
+  async function salvarModelo(btn) {
+    const g = (i) => document.getElementById(i).value;
+    try { await drgSubmit(btn, async () => (await req('POST', '/modelos', { titulo: g('km-tit'), dia: Number(g('km-dia')), empresaId: g('km-emp') || null, responsavel: g('km-resp') })).mensagem, { msg: 'kc-msg', depois: seAberto(modelos), espera: 1200 }); } catch (_) {}
+  }
+  async function ativarModelo(btn, id, ativo) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/modelos/${id}/${ativo ? 'ativar' : 'desativar'}`, {})).mensagem, { msg: 'kc-msg', depois: seAberto(modelos), espera: 900 }); } catch (_) {}
+  }
+
+  /* obrigações da empresa */
+  async function obrigacoesEmpresa(id) {
+    let r; try { await carregarEquipe(); r = await req('GET', `/empresas/${id}/obrigacoes`); } catch (e) { return modal('Obrigações', erroCard(e.message)); }
+    const e = (K.empresas || []).find((x) => x.id === id) || {};
+    K.obrig = r.obrigacoes; const ed = pode('operacional');
+    const lin = r.obrigacoes.map((o, i) => `<tr style="${o.ativa ? '' : 'opacity:.55'}">
+      <td><label class="kc-check" style="margin:0"><input type="checkbox" data-ob="${i}" ${o.ativa ? 'checked' : ''} ${ed ? '' : 'disabled'}> <b>${esc(o.nome)}</b></label>
+        <small>${esc(o.base)}${o.conferir ? ' · <span style="color:#E65100" title="prazo não confirmado em norma vigente — confira e ajuste o dia">⚠ conferir prazo</span>' : ''}${o.sugerida ? '' : ' · <i>não sugerida para o regime</i>'}</small></td>
+      <td>${o.periodo}</td>
+      <td>${o.diaAjustavel ? `<input type="number" min="1" max="31" data-dia="${i}" value="${o.dia || ''}" placeholder="${o.diaPadrao || ''}" style="width:70px" ${ed ? '' : 'disabled'}>` : '<small>regra fixa</small>'}</td>
+      <td>${ed ? selResp('kob-r' + i, o.responsavel) : esc(nomeDe(o.responsavel))}</td></tr>`).join('');
+    modal(`📅 Obrigações — ${esc(e.razaoSocial || '')}`, `
+      <p class="kc-ajuda">Marcadas pela lei conforme o regime (${esc((K.eu.regimes || {})[e.regime] || e.regime || '')}) e os dados do cadastro (empregados, ICMS, ISS). Desmarque o que não se aplica, ajuste o dia das obrigações municipais/estaduais e escolha o responsável.</p>
+      <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Obrigação</th><th>Período</th><th>Dia</th><th>Responsável</th></tr></thead><tbody>${lin}</tbody></table></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-primary" onclick="KCont.salvarObrigacoes(this,${id})"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>` : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Fechar</button></div>`);
+  }
+  async function salvarObrigacoes(btn, id) {
+    const lista = K.obrig.map((o, i) => {
+      const ativa = document.querySelector(`[data-ob="${i}"]`).checked;
+      const dia = document.querySelector(`[data-dia="${i}"]`);
+      return { id: o.id, ativa: ativa === o.sugerida ? null : ativa, dia: dia && dia.value ? Number(dia.value) : null, responsavel: document.getElementById('kob-r' + i).value };
+    });
+    try { await drgSubmit(btn, async () => (await req('PUT', `/empresas/${id}/obrigacoes`, { obrigacoes: lista })).mensagem, { msg: 'kc-msg', depois: fechar, espera: 1400 }); btn.disabled = true; } catch (_) {}
+  }
+
+  /* portal e documentos da empresa */
+  const PORTAL_URL = () => api() + '/contabil/portal';
+  async function portalEmpresa(id) {
+    let c, d;
+    try { [c, d] = await Promise.all([req('GET', `/empresas/${id}/contatos`), req('GET', `/empresas/${id}/documentos`)]); } catch (e) { return modal('Portal e documentos', erroCard(e.message)); }
+    const e = (K.empresas || []).find((x) => x.id === id) || {};
+    const ed = pode('operacional');
+    const cts = (c.contatos || []).map((x) => `<tr style="${x.ativo ? '' : 'opacity:.5'}"><td>${esc(x.nome || '—')}</td><td>${esc(x.email)}</td>
+      <td>${ed && x.ativo ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.removerContato(this,${x.id},${id})">Retirar acesso</button>` : (x.ativo ? 'ativo' : 'retirado')}</td></tr>`).join('');
+    const docs = (d.documentos || []).map((x) => `<tr><td>${x.origem === 'cliente' ? `📥 <b>${esc(x.nome)}</b>${x.vistoEm ? '' : ' <span class="kc-badge">novo</span>'}` : `📤 ${esc(x.nome)}`}${x.descricao ? `<br><small>${esc(x.descricao)}</small>` : ''}</td>
+      <td>${dBR(x.criadoEm)}</td><td>${x.origem === 'cliente' ? 'do cliente' : x.visivelCliente ? '👁 cliente vê' : '🔒 interno'}</td>
+      <td><div class="kc-linha-btns"><button type="button" class="btn btn-sm btn-outline" onclick="KCont.baixarDoc(this,${x.id},${id})">Baixar</button>
+        ${ed && x.origem === 'escritorio' ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.visibilidadeDoc(this,${x.id},${!x.visivelCliente},${id})">${x.visivelCliente ? 'Ocultar do cliente' : 'Mostrar ao cliente'}</button>` : ''}</div></td></tr>`).join('');
+    modal(`🚪 Portal e documentos — ${esc(e.razaoSocial || '')}`, `
+      <h4 class="kc-sub">Quem do cliente entra no portal</h4>
+      <p class="kc-ajuda">Sem senha: a pessoa abre <b>${esc(PORTAL_URL())}</b>, digita o e-mail e recebe um link de acesso (vale 15 min, uso único) — enviado pelo e-mail do escritório configurado na Régua de lembretes.
+        <button type="button" class="btn btn-sm btn-outline" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(PORTAL_URL())}');this.textContent='✓ Copiado'">Copiar endereço</button></p>
+      ${cts ? `<div class="table-responsive"><table class="data-table kc-tabela"><tbody>${cts}</tbody></table></div>` : '<div class="kc-vazio">Ninguém liberado ainda.</div>'}
+      ${ed ? `<div class="form-row"><div class="form-group"><label>Nome</label><input id="kp-nome"></div><div class="form-group"><label>E-mail</label><input id="kp-email" type="email" value="${esc(c.contatos && c.contatos.length ? '' : (e.email || ''))}"></div></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.addContato(this,${id})"><i class="fa-solid fa-user-plus"></i> Liberar no portal</button></div>` : ''}
+      <h4 class="kc-sub">Documentos</h4>
+      ${docs ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Arquivo</th><th>Data</th><th>Quem vê</th><th></th></tr></thead><tbody>${docs}</tbody></table></div>` : '<div class="kc-vazio">Nenhum documento.</div>'}
+      ${ed ? `<div class="form-row"><div class="form-group"><label>Enviar arquivo (até 6 MB)</label><input type="file" id="kd-arq"></div><div class="form-group"><label>Descrição</label><input id="kd-desc"></div></div>
+      <label class="kc-check"><input type="checkbox" id="kd-vis"> O cliente vê no portal</label>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.enviarDoc(this,${id})"><i class="fa-solid fa-upload"></i> Enviar</button></div>` : ''}
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.fechar()">Fechar</button></div>`);
+  }
+  async function addContato(btn, id) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/empresas/${id}/contatos`, { nome: document.getElementById('kp-nome').value, email: document.getElementById('kp-email').value })).mensagem, { msg: 'kc-msg', depois: seAberto(() => portalEmpresa(id)), espera: 1400 }); } catch (_) {}
+  }
+  async function removerContato(btn, cid, id) {
+    if (!(await drgConfirmar('Retirar o acesso desta pessoa ao portal? Vale na hora, mesmo se ela estiver com o portal aberto.', { ok: 'Retirar', perigo: true }))) return;
+    try { await drgSubmit(btn, async () => (await req('DELETE', `/contatos/${cid}`)).mensagem, { msg: 'kc-msg', depois: seAberto(() => portalEmpresa(id)), espera: 1200 }); } catch (_) {}
+  }
+  async function enviarDoc(btn, id) {
+    const f = document.getElementById('kd-arq').files[0];
+    try {
+      await drgSubmit(btn, async () => {
+        if (!f) throw new Error('Escolha o arquivo.');
+        return (await req('POST', `/empresas/${id}/documentos`, { nome: f.name, conteudo: await lerArquivo64(f), descricao: document.getElementById('kd-desc').value, visivelCliente: document.getElementById('kd-vis').checked })).mensagem;
+      }, { msg: 'kc-msg', depois: seAberto(() => portalEmpresa(id)), espera: 1400, texto: '⏳ Enviando... aguarde' });
+    } catch (_) {}
+  }
+  async function visibilidadeDoc(btn, did, vis, id) {
+    try { await drgSubmit(btn, async () => (await req('PUT', `/documentos/${did}`, { visivelCliente: vis })).mensagem, { msg: 'kc-msg', depois: seAberto(() => portalEmpresa(id)), espera: 900 }); } catch (_) {}
+  }
+  async function baixarDoc(btn, did, idVolta) {
+    try {
+      await drgSubmit(btn, async () => {
+        const fu = firebase.auth().currentUser;
+        const r = await fetch(`${api()}/contabil/api/documentos/${did}`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+        const nome = decodeURIComponent((/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || `documento_${did}`);
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = nome;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        await req('PUT', `/documentos/${did}`, { visto: true }).catch(() => {});
+        return 'Arquivo baixado.';
+      }, { msg: 'kc-msg' });
+    } catch (_) {}
+  }
+  async function caixaEntrada() {
+    let r; try { r = await req('GET', '/documentos/novos'); } catch (e) { return modal('Arquivos do cliente', erroCard(e.message)); }
+    const lin = (r.documentos || []).map((x) => `<tr><td><b>${esc(x.empresa)}</b><br><small>${esc(x.enviadoPor)}</small></td><td>${esc(x.nome)}${x.descricao ? `<br><small>${esc(x.descricao)}</small>` : ''}</td><td>${dBR(x.criadoEm)}</td>
+      <td><div class="kc-linha-btns"><button type="button" class="btn btn-sm btn-primary" onclick="KCont.baixarDoc(this,${x.id})">Baixar</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="KCont.vistoDoc(this,${x.id})">Marcar como visto</button></div></td></tr>`).join('');
+    modal('📥 Arquivos novos do cliente', `${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Empresa</th><th>Arquivo</th><th>Enviado</th><th></th></tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nada novo. 👍</div>'}
+      <div id="kc-msg" class="form-msg kc-msg"></div><div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar();KCont.aba('operacional')">Fechar</button></div>`);
+  }
+  async function vistoDoc(btn, did) {
+    try { await drgSubmit(btn, async () => (await req('PUT', `/documentos/${did}`, { visto: true })).mensagem, { msg: 'kc-msg', depois: seAberto(caixaEntrada), espera: 800 }); } catch (_) {}
+  }
+
+  /* importação por planilha */
+  function importar() {
+    modal('📥 Importar empresas de planilha', `
+      <p class="kc-ajuda">Salve a planilha como <b>CSV</b>. Colunas reconhecidas: <b>CNPJ</b>, <b>Razão social</b>, Regime (Simples, Presumido, Real, MEI…), E-mail, Telefone, Município, UF, CEP, Endereço, Bairro, IBGE, IE, IM, CNAE, Empregados (sim/não), ICMS (sim/não), ISS (sim/não). A primeira linha é o cabeçalho.</p>
+      <div class="form-group"><label>Arquivo CSV</label><input type="file" id="ki-arq" accept=".csv,text/csv"></div>
+      <div id="ki-res"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Fechar</button>
+        <button type="button" class="btn btn-primary" id="ki-prev" onclick="KCont.importarPrevia(this,false)"><i class="fa-solid fa-eye"></i> Ver prévia</button></div>`);
+  }
+  async function importarPrevia(btn, gravar) {
+    let r;
+    try {
+      await drgSubmit(btn, async () => {
+        const f = document.getElementById('ki-arq').files[0];
+        if (!f && !K.csv) throw new Error('Escolha o arquivo CSV.');
+        if (f) { const buf = await f.arrayBuffer(); let t = new TextDecoder('utf-8', { fatal: false }).decode(buf); if (t.includes('�')) t = new TextDecoder('windows-1252').decode(buf); K.csv = t; }
+        r = await req('POST', '/empresas/importar', { csv: K.csv, gravar });
+        return r.mensagem;
+      }, { msg: 'kc-msg', texto: gravar ? '⏳ Cadastrando... aguarde' : '⏳ Lendo a planilha...' });
+    } catch (_) { return; }
+    const cor = { nova: '#0D47A1', criada: '#1B5E20', existe: '#757575', erro: '#B71C1C' };
+    const nome = { nova: 'nova', criada: '✓ cadastrada', existe: 'já existe', erro: 'erro' };
+    document.getElementById('ki-res').innerHTML = `<div class="table-responsive" style="max-height:320px;overflow:auto"><table class="data-table kc-tabela"><thead><tr><th>Linha</th><th>Empresa</th><th>Situação</th></tr></thead><tbody>
+      ${r.linhas.map((l) => `<tr><td>${l.linha}</td><td>${esc(l.razaoSocial || '')}<br><small>${esc(fmtCnpj(l.cnpj || ''))}</small></td><td style="color:${cor[l.situacao]}">${nome[l.situacao]}${l.erro ? `<br><small>${esc(l.erro)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${!gravar && r.novas ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.importarPrevia(this,true)"><i class="fa-solid fa-check"></i> Cadastrar ${r.novas} empresa(s)</button></div>` : ''}`;
+    if (gravar) { K.csv = null; telaEmpresas(); }
+  }
+
+  /* chaves de API (integração) */
+  async function chavesApi() {
+    let r; try { r = await req('GET', '/api-chaves'); } catch (e) { return modal('Integrações', erroCard(e.message)); }
+    const lin = (r.chaves || []).map((c) => `<tr style="${c.revogadaEm ? 'opacity:.5' : ''}"><td><b>${esc(c.nome)}</b><br><small><code>${esc(c.prefixo)}…</code></small></td><td>${dBR(c.criadoEm)}</td><td>${c.revogadaEm ? 'revogada' : c.ultimoUso ? 'usada ' + dBR(c.ultimoUso) : 'nunca usada'}</td>
+      <td>${c.revogadaEm ? '' : `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.revogarChave(this,${c.id})">Revogar</button>`}</td></tr>`).join('');
+    modal('🔑 Integrações (API)', `
+      <p class="kc-ajuda">Chave para outro sistema do escritório (ERP, BI, planilha) <b>ler</b> empresas, tarefas, lançamentos e notas. Só leitura — nunca grava. Use no cabeçalho <code>Authorization: Bearer kc_…</code> em <code>${esc(api())}/contabil/api/…</code>.</p>
+      ${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><tbody>${lin}</tbody></table></div>` : ''}
+      <div class="form-group"><label>Nome da nova chave</label><input id="ka-nome" placeholder="ex.: ERP do escritório"></div>
+      <div id="ka-nova"></div><div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.criarChave(this)"><i class="fa-solid fa-key"></i> Criar chave</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.fechar()">Fechar</button></div>`);
+  }
+  async function criarChave(btn) {
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', '/api-chaves', { nome: document.getElementById('ka-nome').value }); return r.mensagem; }, { msg: 'kc-msg' }); } catch (_) { return; }
+    btn.disabled = true;
+    document.getElementById('ka-nova').innerHTML = `<div class="kc-aviso">Copie agora — esta chave não aparece de novo.</div><div class="kc-copia"><input id="ka-chave" readonly value="${esc(r.chave)}"><button type="button" class="btn btn-outline" onclick="KCont.copiar('ka-chave',this)">Copiar</button></div>`;
+  }
+  async function revogarChave(btn, id) {
+    if (!(await drgConfirmar('Revogar esta chave? O sistema que a usa para de funcionar na hora.', { ok: 'Revogar', perigo: true }))) return;
+    try { await drgSubmit(btn, async () => (await req('DELETE', `/api-chaves/${id}`)).mensagem, { msg: 'kc-msg', depois: seAberto(chavesApi), espera: 1200 }); } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
@@ -1096,6 +1445,9 @@
     cobrar, copiar, verCobranca, emitirLote, sincronizar, contasCobranca, novaConta, camposConta, salvarConta, testarConta, acaoConta, ambienteConta, confirmarProducao,
     remessa, retorno, arquivos, baixarArquivo,
     regua, salvarCanalRegua, testarRegua, salvarRegua, rodarRegua, historicoRegua,
+    filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
+    modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
+    importar, importarPrevia, chavesApi, criarChave, revogarChave,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
   };

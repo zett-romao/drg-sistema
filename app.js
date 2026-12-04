@@ -32324,11 +32324,11 @@ const ESOCIAL_NAT_CAT = { '9253':'consignado', '9254':'consignado', '9213':'pens
 const ESOCIAL_PERIODICOS = ['S-1200','S-1202','S-1207','S-1210','S-1260','S-1270','S-1280','S-1298','S-1299'];
 const ESOCIAL_TABELAS = ['S-1000','S-1005','S-1010','S-1020','S-1070'];
 function _esocialApi(){ try{ return (localStorage.getItem('kc_api')||'https://api-contabil.drsystems.dev.br').replace(/\/+$/,''); }catch(_){ return 'https://api-contabil.drsystems.dev.br'; } }
-async function _esocialReq(caminho, corpo){
+async function _esocialReq(caminho, corpo, metodo){
   const fu=window.firebase&&firebase.auth&&firebase.auth().currentUser;
   if(!fu||fu.isAnonymous) throw new Error('Sessão segura indisponível — saia e entre de novo.');
-  let r;
-  try{ r=await fetch(_esocialApi()+'/contabil/api/esocial/'+caminho,{method:'POST',headers:{Authorization:'Bearer '+(await fu.getIdToken()),'Content-Type':'application/json'},body:JSON.stringify(corpo)}); }
+  let r; const m=metodo||'POST';
+  try{ r=await fetch(_esocialApi()+'/contabil/api/esocial/'+caminho,{method:m,headers:{Authorization:'Bearer '+(await fu.getIdToken()),...(m==='GET'?{}:{'Content-Type':'application/json'})},body:m==='GET'?undefined:JSON.stringify(corpo||{})}); }
   catch(e){ throw new Error('Sem conexão com o servidor do eSocial ('+e.message+').'); }
   let j=null; try{ j=await r.json(); }catch(_){}
   if(!r.ok) throw new Error((j&&j.erro)||('Erro '+r.status+' no servidor do eSocial.'));
@@ -32382,7 +32382,8 @@ async function baixarEsocialCompetencia(btn){
   let senha=senhaEl?senhaEl.value:'';
   const cnpj=_esocialParams().cnpj;   // o mesmo CNPJ dos eventos que o Kronos já gera
   if(!/^\d{4}-\d{2}$/.test(comp)){ say('✗ Escolha a competência.','#B71C1C'); return; }
-  if(!file || !senha){ say('✗ Escolha o arquivo do certificado A1 (.pfx) e digite a senha.','#B71C1C'); return; }
+  const usaCofre=!file && !!(State._esocialCofre&&State._esocialCofre.configurado);
+  if(!usaCofre && (!file || !senha)){ say('✗ Escolha o arquivo do certificado A1 (.pfx) e digite a senha — ou envie o certificado ao cofre.','#B71C1C'); return; }
   if(cnpj.length!==14){ say('✗ O CNPJ da empresa não está nas Configurações.','#B71C1C'); return; }
   const orig=btn?btn.innerHTML:'';
   if(btn){ btn.disabled=true; btn.innerHTML='⏳ Baixando do eSocial... aguarde ~1-3 min'; }
@@ -32390,10 +32391,10 @@ async function baixarEsocialCompetencia(btn){
   const porTrab=!!document.getElementById('es-trabalhadores')?.checked;
   const tpAmb=document.getElementById('es-ambiente')?.value==='2'?2:1;
   try{
-    pfxB64=await fileToBase64(file);
-    const base={pfxB64, senha, cnpj, tpAmb};
+    pfxB64=usaCofre?null:await fileToBase64(file);
+    const base=usaCofre?{cnpj, tpAmb}:{pfxB64, senha, cnpj, tpAmb};   // sem arquivo: o servidor usa o A1 do COFRE
     say('⏳ Conferindo o certificado...');
-    const cert=await _esocialReq('certificado', base);
+    const cert=usaCofre?{certificado:State._esocialCofre.certificado}:await _esocialReq('certificado', base);
     // 1) identificadores
     const ids=new Map(); const erros=[];
     const add=(r)=>(r.ids||[]).forEach(x=>{ if(x.id) ids.set(x.id, x); });
@@ -32448,6 +32449,57 @@ async function baixarEsocialCompetencia(btn){
     // 🔒 o certificado e a senha não sobrevivem à busca
     pfxB64=null; senha=''; if(senhaEl) senhaEl.value=''; if(fileEl) fileEl.value='';
   }
+}
+
+// ── COFRE do certificado (o mesmo A1 da NFS-e no servidor do Kronos Contábil) ── #esocial-cofre
+async function carregarEsocialCofre(){
+  const box=document.getElementById('es-cofre'); if(!box) return;
+  if(!(Auth.currentUser&&Auth.currentUser.role==='master')){ box.innerHTML='<span style="color:var(--text-muted)">Só o master vê e usa o certificado da empresa.</span>'; return; }
+  box.innerHTML='⏳ Consultando o cofre...';
+  try{
+    const r=await _esocialReq('cofre', null, 'GET'); State._esocialCofre=r;
+    const c=r.certificado||{};
+    const venc=c.validade?c.validade.split('-').reverse().join('/'):'';
+    const dias=c.validade?Math.round((new Date(c.validade+'T12:00:00')-new Date())/86400000):null;
+    box.innerHTML=r.configurado
+      ? `<i class="fa-solid fa-lock" style="color:#1B5E20"></i> <strong>Certificado no cofre:</strong> ${esc(c.titular||'—')}${venc?` · válido até <strong>${venc}</strong>`:''}${dias!=null&&dias<=30?` <span style="color:#B71C1C;font-weight:700">(vence em ${dias} dia(s) — renove)</span>`:''}. A busca não precisa mais do arquivo nem da senha.`
+      : `<i class="fa-solid fa-lock-open" style="color:#B45309"></i> <strong>Cofre vazio.</strong> Escolha o A1 e digite a senha acima, e clique em "Enviar ao cofre" — ou use só nesta busca, sem guardar.`;
+  }catch(e){ box.innerHTML='<span style="color:#B71C1C">✗ '+esc(e.message)+'</span>'; }
+}
+async function enviarEsocialCofre(btn){
+  const fileEl=document.getElementById('es-pfx'), senhaEl=document.getElementById('es-senha');
+  const file=fileEl&&fileEl.files&&fileEl.files[0]; let senha=senhaEl?senhaEl.value:'';
+  const st=document.getElementById('es-status'); const say=(h,cor)=>{ if(st){ st.classList.remove('hidden'); st.style.color=cor||''; st.innerHTML=h; } };
+  if(!file||!senha){ say('✗ Escolha o arquivo A1 (.pfx) e digite a senha antes de enviar ao cofre.','#B71C1C'); return; }
+  const orig=btn?btn.innerHTML:''; if(btn){ btn.disabled=true; btn.innerHTML='⏳ Enviando ao cofre... aguarde'; }
+  let b64=null;
+  try{
+    b64=await fileToBase64(file);
+    const r=await _esocialReq('cofre',{pfxB64:b64, senha},'PUT');
+    try{ Auth.log('ESOCIAL_COFRE', null, 'Certificado enviado ao cofre: '+((r.certificado&&r.certificado.titular)||'')); }catch(_){}
+    say('✓ '+esc(String(r.mensagem||'Certificado guardado no cofre.').replace(/^✓\s*/,'')),'#1B5E20');
+    if(btn){ btn.innerHTML='✓ No cofre'; setTimeout(()=>{ btn.disabled=false; btn.innerHTML=orig; },2000); }
+    await carregarEsocialCofre();
+  }catch(e){ say('✗ '+esc(e.message),'#B71C1C'); if(btn){ btn.disabled=false; btn.innerHTML=orig; } }
+  finally{ b64=null; senha=''; if(senhaEl) senhaEl.value=''; if(fileEl) fileEl.value=''; }   // 🔒 nada fica na tela
+}
+async function testarEsocial(btn){
+  const st=document.getElementById('es-status'); const say=(h,cor)=>{ if(st){ st.classList.remove('hidden'); st.style.color=cor||''; st.innerHTML=h; } };
+  const fileEl=document.getElementById('es-pfx'), senhaEl=document.getElementById('es-senha');
+  const file=fileEl&&fileEl.files&&fileEl.files[0]; let senha=senhaEl?senhaEl.value:'';
+  const cnpj=_esocialParams().cnpj; const tpAmb=document.getElementById('es-ambiente')?.value==='2'?2:1;
+  if(cnpj.length!==14){ say('✗ O CNPJ da empresa não está nas Configurações.','#B71C1C'); return; }
+  if(!file && !(State._esocialCofre&&State._esocialCofre.configurado)){ say('✗ Sem certificado: envie ao cofre ou escolha o arquivo e digite a senha.','#B71C1C'); return; }
+  const orig=btn?btn.innerHTML:''; if(btn){ btn.disabled=true; btn.innerHTML='⏳ Testando com o eSocial... aguarde ~10s'; }
+  let b64=null;
+  try{
+    b64=file?await fileToBase64(file):null;
+    const r=await _esocialReq('testar', file?{cnpj,tpAmb,pfxB64:b64,senha}:{cnpj,tpAmb});
+    say((r.ok?'':'⚠ ')+esc(String(r.mensagem||'').replace(/^✓\s*/,r.ok?'✓ ':'')),r.ok?'#1B5E20':'#B45309');
+    try{ Auth.log('ESOCIAL_TESTE', null, r.mensagem||''); }catch(_){}
+    if(btn){ btn.innerHTML=r.ok?'✓ Conectado':orig; setTimeout(()=>{ btn.disabled=false; btn.innerHTML=orig; },2000); }
+  }catch(e){ say('✗ '+esc(e.message),'#B71C1C'); if(btn){ btn.disabled=false; btn.innerHTML=orig; } }
+  finally{ b64=null; senha=''; if(file&&senhaEl) senhaEl.value=''; }
 }
 
 // Resumo do que já foi baixado + conferência Kronos × eSocial da competência escolhida.
@@ -33019,6 +33071,7 @@ function renderImportaHolerite(){
   const box=document.getElementById('ih-conteudo'); if(!box) return;
   try{ renderEventosContador(); }catch(_){}   // #holerite-eventos
   try{ renderEsocialBaixados(); }catch(_){}   // #esocial-download
+  try{ carregarEsocialCofre(); }catch(_){}   // #esocial-cofre
   // ESCOPO POR POSTO: usuário restrito vê só o que está vinculado a colaborador dos
   // postos dele; a caixa de pendências (holerite ainda sem dono) fica com quem não tem
   // restrição. Filtrar AQUI, na fonte, garante que as listas, os contadores e a seleção

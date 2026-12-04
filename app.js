@@ -1495,6 +1495,19 @@ function currentAno(){ return new Date().getFullYear(); }
 // com 1..25, o número do dia continua único dentro do período.
 function _zp(n){ return String(n).padStart(2,'0'); }
 // Período da competência {mes,ano} → datas ISO + mês/ano de início (mês anterior).
+// Salário pago FORA da folha e marcado para ser abatido nesta competência (Pagamentos ▸ Avulso ▸ "Salário pago fora da
+// folha"). Entra em "outros descontos" e aparece na nota da folha. Pagamento recusado/cancelado não abate. #abater-na-folha
+function _abaterNaFolha(empId, mes, ano){
+  const itens=(State.solicitacoes||[]).filter(s=>s && s.employeeId===empId && s.abaterFolha && +s.abaterFolha.mes===+mes && +s.abaterFolha.ano===+ano
+    && !['recusado','cancelado','erro'].includes(String(s.status||'').toLowerCase()));
+  return { total:+itens.reduce((t,s)=>t+(+s.valor||0),0).toFixed(2), itens };
+}
+function _abaterNota(ab){
+  const inp=document.getElementById('payroll-outros-descontos'); if(!inp) return;
+  let el=document.getElementById('payroll-abater-note');
+  if(!el){ el=document.createElement('div'); el.id='payroll-abater-note'; el.style.cssText='font-size:11px;color:#6A1B9A;margin-top:3px'; inp.insertAdjacentElement('afterend', el); }
+  el.innerHTML = ab.total>0 ? '<i class="fa-solid fa-rotate-left"></i> Abatido nesta folha (pago à parte): '+ab.itens.map(s=>`${fmtMoney(+s.valor||0)} em ${formatDateBr(String(s.pagoEm||s.scheduleDate||s.criadoEm||'').slice(0,10))}${s.status!=='pago'?' ('+esc(s.status)+')':''}`).join(' · ') : '';
+}
 function _compPeriodo(mes, ano){
   mes=parseInt(mes); ano=parseInt(ano);
   let pm=mes-1, pa=ano; if(pm<1){ pm=12; pa=ano-1; }
@@ -17162,7 +17175,9 @@ function recalculate(){
     // Boa Permanência NÃO entra no salário — é benefício pago junto com o VR
     // (não tributada). Fica só no campo `bonificacao` (auditoria) e soma no VR.
     const outProv=(emp.outrosProventos||[]).reduce((s,i)=>s+(parseFloat(i.valor)||0),0);
-    const outDesc=(emp.outrosDescontos||[]).reduce((s,i)=>s+(parseFloat(i.valor)||0),0);
+    const _abat=_abaterNaFolha(emp.id, parseInt(val('payroll-mes')||currentMes()), parseInt(val('payroll-ano')||currentAno()));
+    const outDesc=(emp.outrosDescontos||[]).reduce((s,i)=>s+(parseFloat(i.valor)||0),0) + _abat.total;
+    _abaterNota(_abat);
     // Rubricas fixas p/ todos (Seguro de Vida etc.). provTrib entra na base de impostos. #rubricas-fixas
     const _rfix=_rubricasFixasColab(emp);
     const _rfT=_rubricasFixasTotais(_rfix);
@@ -18657,7 +18672,10 @@ async function fecharFolhaPorId(payrollId){
   if(p.status==='fechada'){ toast('Esta folha já está fechada.','warning'); return; }
   const emp=State.employees.find(e=>e.id===p.employeeId);
   const nome=emp?.nome||p.employeeNome||'colaborador';
-  if(!confirm(`Fechar a folha de ${nome} — ${MESES[p.mes]}/${p.ano}?\n\nA folha ficará bloqueada para edição. Você poderá reabrir se necessário.`)) return;
+  const mes=p.mes, ano=p.ano;
+  const _fimComp=_compPeriodo(mes,ano).ateISO, _hojeIso=new Date(Date.now()-3*3600e3).toISOString().slice(0,10);
+  const _antes = _hojeIso < _fimComp ? `\n\n⚠ ATENÇÃO: a competência ${MESES[mes]}/${ano} só termina em ${_fimComp.split('-').reverse().join('/')}. Fechar agora trava os lançamentos do resto do período.\nSe a intenção é PAGAR o salário de outro mês, NÃO feche esta: abra a folha do mês que está sendo pago (o pagamento sai amarrado à folha da tela).` : '';
+  if(!confirm(`Fechar a folha de ${nome} — ${MESES[p.mes]}/${p.ano}?\n\nA folha ficará bloqueada para edição. Você poderá reabrir se necessário.${_antes}`)) return;
   try{
     const agora=new Date().toISOString();
     const upd={ status:'fechada', fechadoEm:agora };
@@ -19561,7 +19579,9 @@ async function fecharFolhaIndividual(){
   const p=State.payrolls.find(r=>r.employeeId===empId&&r.mes==mes&&r.ano==ano);
   if(!p){ toast('Salve o lançamento antes de fechar.','error'); return; }
   if(p.status==='fechada'){ toast('Esta folha já está fechada.','warning'); return; }
-  if(!confirm(`Fechar a folha de ${emp.nome} — ${MESES[mes]}/${ano}?\n\nA folha ficará bloqueada para edição. Você poderá reabrir se necessário.`)) return;
+  const _fimComp=_compPeriodo(mes,ano).ateISO, _hojeIso=new Date(Date.now()-3*3600e3).toISOString().slice(0,10);
+  const _antes = _hojeIso < _fimComp ? `\n\n⚠ ATENÇÃO: a competência ${MESES[mes]}/${ano} só termina em ${_fimComp.split('-').reverse().join('/')}. Fechar agora trava os lançamentos do resto do período.\nSe a intenção é PAGAR o salário de outro mês, NÃO feche esta: abra a folha do mês que está sendo pago (o pagamento sai amarrado à folha da tela).` : '';
+  if(!confirm(`Fechar a folha de ${emp.nome} — ${MESES[mes]}/${ano}?\n\nA folha ficará bloqueada para edição. Você poderá reabrir se necessário.${_antes}`)) return;
   try{
     const agora=new Date().toISOString();
     // Apura a Boa Permanência NO FECHAMENTO: com o flag ligado, o recalculate
@@ -20211,6 +20231,8 @@ async function _criarSolicitacaoPagamento(d){
     // Sem isto o comprovante fica orfao e o dossie nao fecha. #dossie
     docTipo:       d.docTipo || '',
     docId:         d.docId   || '',
+    // Salário pago fora da folha: a folha deste mês/ano abate o valor sozinha. #abater-na-folha
+    abaterFolha:   d.abaterFolha || null,
     status:        'pendente',
     criadoPor:     u.username || u.id || '',
     criadoPorNome: u.username || '',
@@ -20292,7 +20314,7 @@ function onPagAvulsoEmpChange(){
 // "Referente a": amarra o pagamento avulso ao documento que o justifica. E assim
 // que ferias, 13o e rescisao param de virar PIX orfao. #dossie
 function _pagAvulsoRefLabel(){
-  return ({ferias:'Ferias', decimoterceiro:'13o Salario', rescisao:'Rescisao'})[val('pag-avulso-ref-tipo')] || '';
+  return ({ferias:'Ferias', decimoterceiro:'13o Salario', rescisao:'Rescisao', salario:'Salario pago fora da folha'})[val('pag-avulso-ref-tipo')] || '';
 }
 function pagAvulsoRefTipoChange(){
   const tipo=val('pag-avulso-ref-tipo')||'';
@@ -20300,6 +20322,20 @@ function pagAvulsoRefTipoChange(){
   const wrap=document.getElementById('pag-avulso-ref-wrap');
   if(!sel) return;
   const empId=val('pag-avulso-emp');
+  /* Salário pago FORA da folha (dias que caem numa competência ainda aberta): não amarra a documento — registra o
+     mês em que a folha deve ABATER o valor. Padrão = a folha aberta mais antiga do colaborador. #abater-na-folha */
+  const abWrap=document.getElementById('pag-avulso-abater-wrap');
+  if(abWrap) abWrap.style.display = tipo==='salario' ? '' : 'none';
+  if(tipo==='salario'){
+    if(wrap) wrap.style.display='none';
+    const ab=document.getElementById('pag-avulso-abater-comp');
+    if(ab && !ab.value){
+      const aberta=(State.payrolls||[]).filter(p=>p.employeeId===empId && p.status!=='fechada').sort((x,y)=>(x.ano*12+x.mes)-(y.ano*12+y.mes))[0];
+      const m=aberta?aberta.mes:currentMes(), y=aberta?aberta.ano:currentAno();
+      ab.value=`${y}-${String(m).padStart(2,'0')}`;
+    }
+    return;
+  }
   let itens=[];
   if(tipo==='ferias')
     itens=(State.ferias||[]).filter(r=>r.employeeId===empId)
@@ -20333,7 +20369,10 @@ async function confirmarPagamentoAvulso(){
   if(!pixKey){ toast('Chave PIX não informada — cadastre no colaborador ou digite aqui.','error'); return; }
   // Escolheu o tipo do documento mas não o registro: o pagamento sairia dizendo
   // "Férias" sem apontar QUAIS férias — dossiê furado por construção. #dossie
-  if(val('pag-avulso-ref-tipo') && !val('pag-avulso-ref-id')){
+  const _abTipo=val('pag-avulso-ref-tipo')==='salario';
+  const _abComp=_abTipo ? (val('pag-avulso-abater-comp')||'') : '';
+  if(_abTipo && !/^\d{4}-\d{2}$/.test(_abComp)){ toast('Informe em qual folha (mês) este salário pago à parte deve ser abatido.','error'); return; }
+  if(val('pag-avulso-ref-tipo') && !_abTipo && !val('pag-avulso-ref-id')){
     toast('Escolha QUAL registro este pagamento quita (ou volte "Referente a" para Outro).','error'); return;
   }
   const pixTipo=val('pag-avulso-pix-tipo')||detectPixKeyType(pixKey);
@@ -20347,7 +20386,8 @@ async function confirmarPagamentoAvulso(){
       descricao:`${_pagAvulsoRefLabel()||'Avulso'} — ${desc}`,
       scheduleDate:data, origem:'avulso',
       docTipo:val('pag-avulso-ref-tipo')||'avulso',
-      docId:val('pag-avulso-ref-id')||'',
+      docId:_abTipo ? '' : (val('pag-avulso-ref-id')||''),
+      abaterFolha:_abTipo ? { mes:parseInt(_abComp.slice(5,7)), ano:parseInt(_abComp.slice(0,4)) } : null,
     });
     Auth.log('PAGAMENTO_SOLICITADO', null, `Avulso | ${emp.nome} | R$ ${valor.toFixed(2)} | ${desc} | sol ${sol.id}`);
     toast('Pagamento avulso enviado para Aprovações — precisa ser aprovado com 2FA.','success');
@@ -20375,6 +20415,12 @@ async function executarPagamentoAsaas() {
     : parseFloat(sel.value) || 0;
 
   if (valor <= 0) { toast('Valor inválido.', 'warning'); return; }
+  /* O pagamento sai amarrado à folha DA TELA. Valor acima do líquido dela = quase sempre salário de OUTRO mês pago pela
+     folha errada (caso real 04/12/2026: salários de novembro pagos pela folha de dezembro, que foi fechada só para liberar
+     o botão). #pagar-folha-certa */
+  { const _pf=(State.payrolls||[]).find(r=>r.id===payrollId);
+    const _liq=_pf ? Math.max(0,(+_pf.totalLiquidoFinal||+_pf.totalLiquido||0)-(+_pf.adiantamento||0)) : 0;
+    if(_pf && valor > _liq + 0.01 && !confirm(`O valor (${fmtMoney(valor)}) é MAIOR que o líquido desta folha de ${String(_pf.mes).padStart(2,'0')}/${_pf.ano} (${fmtMoney(_liq)}).\n\nSe é o salário de OUTRO mês, cancele e abra a folha daquele mês — senão o pagamento fica registrado na competência errada.\n\nContinuar mesmo assim?`)) return; }
 
   if (payrollId && (State.solicitacoes || []).some(s => s.payrollId === payrollId && s.status === 'pendente')) {
     toast('Já existe uma solicitação pendente para esta folha.', 'warning'); return;

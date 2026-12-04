@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual do Gestor — DRG-Kronos</title>
+<!-- 📖 Manual do gestor/RH (04/12/2026, dono: "e o manual do kronos?" → "Manual do gestor/RH").
+     Aberto pelo ❓ Ajuda › Central de Ajuda e lido pela IA do Tira-dúvidas (ajuda-central.js).
+     🔒 Escreva só o que o sistema FAZ. Recurso novo na tela = parágrafo novo aqui. #manual-gestor -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+:root{
+  --azul:#1565C0; --azul-esc:#0D47A1; --azul-cl:#E3F2FD; --tinta:#1A2433; --suave:#5B6B79; --linha:#D9E2EA; --fundo:#F4F7FA; --branco:#FFFFFF;
+  --ok:#1B5E20; --ok-cl:#E8F5E9; --alerta:#8A4B00; --alerta-cl:#FFF3E0; --perigo:#B71C1C; --perigo-cl:#FFEBEE;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--fundo);color:var(--tinta);font:15.5px/1.65 "Segoe UI",system-ui,-apple-system,Arial,sans-serif}
+a{color:var(--azul)}
+.topo{background:linear-gradient(135deg,var(--azul-esc),var(--azul));color:#fff;padding:28px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px))}
+.topo .in{max-width:1180px;margin:0 auto}
+.topo .marca{font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.85;font-weight:600}
+.topo h1{margin:6px 0 4px;font-size:clamp(24px,4vw,34px);line-height:1.2}
+.topo p{margin:0;opacity:.9;max-width:760px}
+.busca{margin-top:16px;display:flex;gap:8px;max-width:560px}
+.busca input{flex:1;min-width:0;padding:11px 14px;border-radius:10px;border:0;font-size:15px}
+.grade{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:270px 1fr;gap:28px;padding:24px max(16px,env(safe-area-inset-right,0px)) 60px max(16px,env(safe-area-inset-left,0px))}
+nav.indice{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto;background:var(--branco);border:1px solid var(--linha);border-radius:12px;padding:14px 12px}
+nav.indice b{display:block;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--suave);margin:4px 6px 8px}
+nav.indice a{display:block;padding:6px 8px;border-radius:7px;text-decoration:none;color:var(--tinta);font-size:14px}
+nav.indice a:hover,nav.indice a.ativo{background:var(--azul-cl);color:var(--azul-esc)}
+main{min-width:0}
+section.cap{background:var(--branco);border:1px solid var(--linha);border-radius:14px;padding:22px 26px;margin-bottom:18px}
+section.cap h2{margin:0 0 4px;font-size:22px;color:var(--azul-esc);display:flex;gap:10px;align-items:center}
+section.cap h2 .n{font-size:13px;color:var(--suave);font-weight:600}
+section.cap .onde{color:var(--suave);font-size:13.5px;margin:0 0 12px}
+section.cap h3{font-size:16.5px;margin:18px 0 6px}
+p,li{max-width:78ch}
+ol,ul{padding-left:22px;margin:6px 0 10px}
+li{margin:3px 0}
+.caminho{display:inline-block;background:var(--azul-cl);color:var(--azul-esc);border-radius:6px;padding:1px 8px;font-size:13.5px;font-weight:600;white-space:nowrap}
+.dica,.atencao,.regra{border-radius:10px;padding:10px 14px;margin:12px 0;font-size:14.5px}
+.dica{background:var(--ok-cl);border:1px solid #A5D6A7}
+.atencao{background:var(--alerta-cl);border:1px solid #FFCC80}
+.regra{background:var(--azul-cl);border:1px solid #90CAF9}
+.dica b:first-child,.atencao b:first-child,.regra b:first-child{margin-right:4px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0 12px}
+th,td{border:1px solid var(--linha);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--fundo)}
+.tab-wrap{overflow-x:auto}
+.oculto{display:none!important}
+.vazio{background:var(--branco);border:1px dashed var(--linha);border-radius:12px;padding:20px;color:var(--suave)}
+.rodape{color:var(--suave);font-size:13px;text-align:center;margin-top:28px}
+@media (max-width:860px){ .grade{grid-template-columns:1fr} nav.indice{position:static;max-height:none} section.cap{padding:18px 16px} }
+@media print{ nav.indice,.busca{display:none} .grade{grid-template-columns:1fr} section.cap{break-inside:avoid-page;border:0} body{background:#fff} }
+</style>
+</head>
+<body>
+<header class="topo"><div class="in">
+  <div class="marca">DR Systems · DRG-Kronos</div>
+  <h1>Manual do Gestor e do RH</h1>
+  <p>Tudo o que dá para fazer no Kronos, tela por tela, na ordem em que uma empresa começa a usar. Use o índice ou a busca. Ainda com dúvida? No Kronos, clique no <b>❓</b> e pergunte ao Tira-dúvidas.</p>
+  <div class="busca"><input id="q" type="search" placeholder="Buscar no manual (ex.: férias, hora extra, PIN, Pix)" autocomplete="off" aria-label="Buscar no manual"></div>
+</div></header>
+
+<div class="grade">
+<nav class="indice" id="indice" aria-label="Índice"><b>Capítulos</b></nav>
+<main id="conteudo">
+
+<section class="cap" id="comecar" data-t="Primeiros passos">
+  <h2><span class="n">1</span> Primeiros passos</h2>
+  <p class="onde">Entrar, conhecer o menu e deixar a conta segura.</p>
+  <h3>Entrar no sistema</h3>
+  <ol>
+    <li>Abra o endereço do Kronos e digite <b>usuário</b> e <b>senha</b>.</li>
+    <li>Na primeira vez em um computador, ele fica registrado como aparelho autorizado. O master pode liberar ou zerar aparelhos em <span class="caminho">Sistema › Usuários &amp; Acessos</span>.</li>
+    <li>Recomendado: ative a <b>verificação em 2 etapas</b>. Clique no seu nome, no alto da tela (<i>Minha conta</i>), e siga as instruções com o Google Authenticator. Ela é exigida para aprovar pagamentos.</li>
+  </ol>
+  <h3>O menu</h3>
+  <div class="tab-wrap"><table>
+    <tr><th>Grupo</th><th>O que tem</th></tr>
+    <tr><td><b>Pessoas</b></td><td>Colaboradores, Documentos (enviados pelo app), Documentos da Empresa, Importar Holerites, Comunicação</td></tr>
+    <tr><td><b>Ponto &amp; Jornada</b></td><td>Folha de Ponto, Escalas, Autorizações, Monitor de Faltas</td></tr>
+    <tr><td><b>Pagamentos</b></td><td>Pagamentos, Benefícios, Adiantamentos, Aprovações, Dossiê de Pagamentos, Recibos Enviados</td></tr>
+    <tr><td><b>CLT Periódico</b></td><td>13º Salário, Férias, Rescisões</td></tr>
+    <tr><td><b>Operação</b></td><td>Postos de Trabalho (ou Locais, conforme o ramo), Estoque / EPIs, Contabilidade, Rubricas, Relatórios</td></tr>
+    <tr><td><b>Sistema</b></td><td>Banco de Dados, Usuários &amp; Acessos, Configurações, Conformidade LGPD</td></tr>
+  </table></div>
+  <p>Cada usuário vê só os itens que o master liberou para ele. No alto da tela ficam o sino de avisos, o <b>✦</b> (a IA explica a tela que você está vendo) e o <b>❓</b> (Ajuda &amp; Suporte).</p>
+  <h3>O Dashboard</h3>
+  <p>É a primeira tela: cartões com colaboradores ativos, afastados, horas extras a revisar, faltas, férias a pagar, pagamentos aguardando aprovação, adiantamentos e o valor da folha do mês. <b>Clique em qualquer cartão</b> para ir direto ao assunto. Em <b>Personalizar cards</b> você escolhe quais aparecem. A lista de <b>Alertas</b> (exames vencendo, experiência, tabelas legais desatualizadas…) também é clicável e leva à origem.</p>
+</section>
+
+<section class="cap" id="empresa" data-t="Configurar a empresa">
+  <h2><span class="n">2</span> Configurar a empresa</h2>
+  <p class="onde"><span class="caminho">Sistema › Configurações</span> — feito uma vez, pelo master.</p>
+  <h3>Dados da Empresa</h3>
+  <ol>
+    <li>Preencha nome fantasia, razão social, CNPJ, endereço e contatos — eles saem nos documentos impressos (TRCT, recibos, relatórios).</li>
+    <li>Escolha o <b>Ramo de atividade</b>. Ele ajusta os nomes das telas (prestadoras de serviço dizem "Posto"; os demais ramos dizem "Local"), os setores sugeridos e os exemplos de cargo. Só muda texto: nada gravado é alterado.</li>
+    <li>Em <b>Setores da empresa</b>, digite os seus, um por linha. Em branco, valem os sugeridos para o ramo.</li>
+    <li>Clique em <b>Salvar</b>. Se trocou o ramo, a tela recarrega com o vocabulário novo.</li>
+  </ol>
+  <h3>Parâmetros Legais</h3>
+  <p><b>Tabelas Oficiais</b> (INSS, IRRF, salário mínimo) se atualizam sozinhas quando sai a vigência nova, e o Kronos confere o INSS de cada holerite importado do contador — se não bater, avisa. Você pode editar qualquer valor à mão; a edição vale até a próxima vigência. Em janeiro, se a tabela do ano novo ainda não chegou, aparece um alerta no Dashboard que abre a edição.</p>
+  <p><b>Regras de Cálculo (CLT)</b>: tolerância de minutos, adicional noturno, percentual do vale-transporte, acúmulo de função, refeição não usufruída. Mude só com orientação da convenção coletiva.</p>
+  <h3>Outros quadros de Configurações</h3>
+  <ul>
+    <li><b>Feriados Nacionais</b> — marque se a equipe folga ou trabalha em cada feriado (feriado de folga tira VT/VR de quem trabalha 5x2 e 6x1).</li>
+    <li><b>Regras de Adiantamento</b> — dia limite de pagamento e prazo mínimo de casa para receber.</li>
+    <li><b>App do Colaborador (Ponto)</b> e <b>Links de Acesso</b> — os endereços para mandar aos colaboradores e supervisores.</li>
+    <li><b>Inteligência Artificial da Ajuda</b> — escolhe qual IA responde o ✦ e o Tira-dúvidas.</li>
+  </ul>
+  <h3>Convenção coletiva (CCT)</h3>
+  <p>Em <span class="caminho">Sistema › Banco de Dados</span>, botão <b>Editar CCT</b>, cadastre as funções com o piso salarial e os benefícios da convenção. Dá para importar o PDF da convenção pela IA. Com a CCT preenchida, o cadastro do colaborador sugere o salário pela função, e o botão <b>Aplicar CCT a todos os colaboradores ativos</b> atualiza todos de uma vez.</p>
+</section>
+
+<section class="cap" id="usuarios" data-t="Usuários e permissões">
+  <h2><span class="n">3</span> Usuários e permissões</h2>
+  <p class="onde"><span class="caminho">Sistema › Usuários &amp; Acessos</span></p>
+  <ol>
+    <li>Clique em <b>Novo Usuário</b>. Informe nome de usuário, e-mail (obrigatório — serve para recuperar a senha) e senha inicial.</li>
+    <li>Marque os <b>módulos</b> que a pessoa pode ver e, em cada um, se pode <b>Editar</b> ou só consultar.</li>
+    <li>Para supervisores, marque os <b>postos/locais sob responsabilidade</b>: ele só vê e age sobre as pessoas desses lugares.</li>
+    <li>Opcional: limite de <b>dias e horário de acesso</b>, número de aparelhos e janela de notificações.</li>
+    <li>Use <b>Copiar permissões de</b> para criar alguém igual a um usuário que já existe.</li>
+  </ol>
+  <div class="regra"><b>Quem gerencia usuários:</b> o master. Ele pode <b>delegar</b> dando a alguém a permissão "Usuários &amp; Acessos" com "Editar". O delegado cria e edita usuários comuns, mas não mexe em master, não edita o próprio usuário e não repassa essa permissão.</div>
+  <p>Usuário que saiu: deixe <b>Inativo</b> e depois <b>Arquivar</b> (some da lista sem apagar o histórico). O <b>Log de Acessos</b>, no fim da tela, é a trilha de auditoria: não pode ser apagado; use <b>Exportar Log</b> para guardar uma cópia.</p>
+</section>
+
+<section class="cap" id="postos" data-t="Postos ou Locais de trabalho">
+  <h2><span class="n">4</span> Postos ou Locais de trabalho</h2>
+  <p class="onde"><span class="caminho">Operação › Postos de Trabalho</span> (aparece como "Locais de Trabalho" fora do ramo de prestação de serviços)</p>
+  <p>Cadastre cada lugar onde a equipe trabalha: matriz, filial, loja ou cliente atendido. Pelo CNPJ o sistema preenche razão social e endereço. O local de trabalho é usado na lotação dos colaboradores, nos filtros, nos relatórios e no escopo dos supervisores.</p>
+  <div class="atencao"><b>Saiu da carteira?</b> Use <b>Desativar</b>, não excluir: o histórico das pessoas que trabalharam lá continua nos relatórios. Excluir só é permitido se ninguém estiver vinculado.</div>
+  <p>Empresas prestadoras de serviço têm ainda o menu <b>Clientes</b> (contratos e faturamento: NFS-e, nota de débito e boleto com Pix).</p>
+</section>
+
+<section class="cap" id="colaboradores" data-t="Colaboradores">
+  <h2><span class="n">5</span> Colaboradores</h2>
+  <p class="onde"><span class="caminho">Pessoas › Colaboradores</span></p>
+  <h3>Cadastrar</h3>
+  <ol>
+    <li>Clique em <b>Novo Colaborador</b>.</li>
+    <li>Preencha as abas: <b>Dados Pessoais</b>, <b>Endereço</b>, <b>Contrato &amp; Trabalho</b> (admissão, cargo, salário, local, setor), <b>Horários/Escalas</b>, <b>Benefícios &amp; PIX</b> (VT, VR, VA e chave Pix) e <b>Encargos &amp; IRRF</b> (dependentes, pensão, plano de saúde).</li>
+    <li>Ao digitar o <b>cargo</b>, o CBO é preenchido sozinho quando a função está na tabela oficial; senão aparece o link para buscar no site do Ministério do Trabalho. Com a CCT cadastrada, o salário é sugerido.</li>
+    <li>Clique em <b>Salvar</b>. A matrícula é o login do colaborador no app do ponto.</li>
+  </ol>
+  <h3>As outras abas da ficha</h3>
+  <p><b>Documentos</b> (upload de documentos e o que o colaborador mandou pelo app), <b>Férias</b>, <b>Holerites</b> (os importados do contador), <b>Folhas Assinadas</b>, <b>Disciplina</b> (advertência e suspensão), <b>EPIs</b>, <b>Comunicações</b> e <b>Pagamentos</b>. Tudo da pessoa num lugar só.</p>
+  <h3>PIN do app e digital</h3>
+  <p>A ficha mostra a situação do PIN do app do ponto (provisório, próprio ou antigo) e em quantos celulares a digital/rosto está ativa. Se a pessoa esqueceu o PIN, clique em <b>Gerar PIN provisório</b>: aparecem 4 números, <b>uma vez só</b>; ela entra com eles e o app pede um PIN novo. O supervisor faz o mesmo pelo app dele.</p>
+  <h3>Transferência, mudança de escala ou de função</h3>
+  <p>Use a <b>transferência</b> (aba Contrato) informando a data de vigência: o novo local, escala, função e salário passam a valer a partir dela, e o histórico de lotação guarda o anterior. Para algo <b>temporário</b> (alguns dias em outro horário) use o <b>período de mudança</b>, na aba Horários.</p>
+  <h3>Afastamentos e desligamento</h3>
+  <ul>
+    <li>Status <b>Afastado INSS</b> ou <b>Licença maternidade</b>: os dias não contam como falta.</li>
+    <li>Ao informar a <b>data de demissão</b>, a folha da competência fecha sozinha na data, a pessoa sai das listas de ativos e o valor vira saldo de salário na rescisão.</li>
+  </ul>
+  <div class="dica"><b>Dica:</b> os botões Ativos, Inativos, Afastados INSS e Lic. Maternidade filtram a lista. <b>Comunicar</b> manda um aviso para o app dos selecionados.</div>
+</section>
+
+<section class="cap" id="escalas" data-t="Escalas">
+  <h2><span class="n">6</span> Escalas</h2>
+  <p class="onde"><span class="caminho">Ponto &amp; Jornada › Escalas</span></p>
+  <p>Mostra a escala efetiva de cada colaborador no mês (vinda do contrato), para consulta e exportação em <b>Excel</b>, <b>Word</b> ou impressão. Escalas prontas: horário comercial 5x2, 6x1, 12x36 e variações. Em <b>Modelos de Escala</b> você cria a sua (dias e horários próprios).</p>
+  <p>Folgas, dias avulsos (um dia com horário diferente), troca de plantão e cobertura por colega são lançados na ficha do colaborador, aba Horários/Escalas. <b>Um dia avulso vence a escala normal daquele dia.</b></p>
+</section>
+
+<section class="cap" id="ponto" data-t="Ponto eletrônico">
+  <h2><span class="n">7</span> Ponto eletrônico</h2>
+  <p class="onde">App do colaborador (celular), app do supervisor e <span class="caminho">Ponto &amp; Jornada › Autorizações / Monitor de Faltas</span></p>
+  <h3>Como o colaborador bate o ponto</h3>
+  <ol>
+    <li>Ele abre o app do ponto no celular (o link está em Configurações) e entra com a <b>matrícula</b> e o <b>PIN</b> — ou com a <b>digital/rosto</b>, se ativou.</li>
+    <li>No primeiro acesso, o PIN são os 4 últimos dígitos do CPF; o app pede para criar um PIN próprio.</li>
+    <li>O app funciona sem internet e sincroniza depois.</li>
+  </ol>
+  <div class="regra"><b>Janela de batida:</b> o ponto só abre de 5 minutos antes da entrada até 5 minutos depois da saída. Fora disso, o colaborador pede autorização pelo app e o supervisor libera.</div>
+  <h3>Autorizar batidas</h3>
+  <p>O supervisor usa o <b>app do Supervisor</b> (botão "Supervisor" no alto do Kronos) ou <span class="caminho">Ponto &amp; Jornada › Autorizações</span>. Ao aprovar, a batida entra na folha. No app do supervisor também dá para <b>ajustar as marcações de um dia</b> e <b>gerar PIN provisório</b>.</p>
+  <h3>Monitor de Faltas</h3>
+  <p>Mostra, em tempo real, quem deveria ter batido a entrada e não bateu, e os atrasos do dia. Clique no nome para abrir a folha da pessoa. Se um colega cobriu o posto, use <b>Cobertura</b>: paga o dia, não gera falta e mantém a Boa Permanência.</p>
+</section>
+
+<section class="cap" id="folha" data-t="Folha de Ponto">
+  <h2><span class="n">8</span> Folha de Ponto</h2>
+  <p class="onde"><span class="caminho">Ponto &amp; Jornada › Folha de Ponto</span></p>
+  <div class="regra"><b>Competência 26 a 25:</b> a folha de um mês vai do dia 26 do mês anterior ao dia 25 do mês. Ex.: "Dezembro" = 26/11 a 25/12.</div>
+  <h3>Lançar e conferir a folha</h3>
+  <ol>
+    <li>Escolha a competência e o colaborador e clique em <b>Buscar</b>. As batidas do app já aparecem.</li>
+    <li>Use <b>Visualizar / Preencher Manualmente</b> para ver dia a dia e corrigir.</li>
+    <li>Lance as exceções: <b>Adicionar atestado / abono / cobertura</b>, <b>Adicionar atraso</b>, <b>Adicionar saída</b> (sair antes).</li>
+    <li>Confira <b>Revisar HE</b>: horas além da jornada só viram hora extra depois que você aprova. O card do Dashboard leva até elas.</li>
+    <li>Clique em <b>Salvar Lançamento</b>.</li>
+  </ol>
+  <div class="regra"><b>Tolerância (Súmula 366):</b> até 5 minutos por batida e 10 por dia são ignorados. Acima disso, conta o tempo todo e vira pendência para você decidir. Atestado aprovado abona o dia; férias, afastamento, licença, DSR e feriado nunca contam como falta. Falta injustificada derruba o DSR da semana.</div>
+  <h3>Fechar a folha</h3>
+  <p><b>Fechar esta Folha</b> trava a folha para edição (o master pode <b>Reabrir</b>). Também há <b>Fechar Todas as Folhas</b> da competência. O sistema avisa se você tentar fechar antes de a competência terminar.</p>
+  <h3>Outros botões</h3>
+  <ul>
+    <li><b>Enviar p/ Conferência</b> — o colaborador confere e assina a folha pelo app.</li>
+    <li><b>Imprimir Folha</b> — espelho de ponto detalhado.</li>
+    <li><b>Banco de Horas</b> — saldo, compensação e horas vencidas.</li>
+    <li><b>Analisar com IA</b> — lê uma folha em PDF ou foto (de relógio de ponto antigo, por exemplo) e preenche.</li>
+    <li><b>Pagamento Avulso</b> — paga algo fora da rotina. A opção <b>"Salário pago fora da folha"</b> abate o valor sozinha na folha do mês escolhido.</li>
+    <li><b>Pagar via PIX</b> — paga o líquido desta folha.</li>
+  </ul>
+  <div class="atencao"><b>Pagar o mês certo:</b> o pagamento fica registrado na folha que está na tela. Para pagar o salário de um mês, abra a folha daquele mês. O sistema avisa se o valor for maior que o líquido da folha.</div>
+</section>
+
+<section class="cap" id="pagamentos" data-t="Pagamentos">
+  <h2><span class="n">9</span> Pagamentos</h2>
+  <p class="onde">Grupo <b>Pagamentos</b> no menu</p>
+  <h3>Pagamentos (holerites do período)</h3>
+  <p>Visão de todos os holerites da competência: encargos, líquidos e situação. Daqui você <b>paga todos via PIX</b>, gera os <b>Recibos Oficiais</b> dos selecionados, <b>envia os holerites para conferência</b> no app, exporta CSV e paga a <b>PLR</b> (o Kronos recebe a lista líquida do contador e paga pela chave Pix do cadastro).</p>
+  <h3>Aprovações</h3>
+  <p>Todo Pix passa por aqui. Quem não tem permissão de aprovar gera uma solicitação, e o aprovador recebe aviso no celular e por e-mail. <b>Aprovar exige o código da verificação em 2 etapas.</b> Pagamento recusado ou com erro pode ser relançado ou excluído; pagamento feito ou pendente nunca é excluído.</p>
+  <div class="dica"><b>"Pago" no sistema</b> aparece como "Ordem enviada — aguardando autorização" até o banco confirmar.</div>
+  <h3>Benefícios a Pagar</h3>
+  <p>VT, VR e VA do período (hoje, semana, competência ou personalizado). Pague por Pix ou cartão, registre pagamento feito por fora (<b>Pago Manual</b>) e envie o recibo. Quem já foi pago aparece marcado e não pode ser pago de novo. A <b>Boa Permanência</b> tem coluna e botão próprios.</p>
+  <h3>Adiantamentos</h3>
+  <p>Lista quem tem adiantamento quinzenal na folha. <b>Pagar selecionados</b> gera a solicitação para aprovação; <b>Pago fora</b> registra o que foi pago por outro meio.</p>
+  <h3>Dossiê de Pagamentos e Recibos Enviados</h3>
+  <p>O <b>Dossiê</b> mostra cada pagamento ao lado do documento que o justifica e do comprovante; <b>Baixar dossiê (ZIP)</b> gera uma pasta por colaborador — o pacote para auditoria e processo trabalhista. <b>Recibos Enviados</b> é o histórico de recibos compartilhados, com protocolo e visualizações.</p>
+</section>
+
+<section class="cap" id="clt" data-t="13º, férias e rescisão">
+  <h2><span class="n">10</span> 13º, férias e rescisão</h2>
+  <p class="onde">Grupo <b>CLT Periódico</b></p>
+  <ul>
+    <li><b>Férias</b> — controle dos períodos aquisitivos e programação. Ao registrar férias, o colaborador recebe o recibo para assinar no app; o recibo assinado fica guardado na aba Férias da ficha.</li>
+    <li><b>13º Salário</b> — cálculo das parcelas; dá para <b>Importar da contabilidade</b> os valores do contador.</li>
+    <li><b>Rescisões</b> — <b>Nova Rescisão</b> calcula as verbas e gera o TRCT. O saldo de salário vem da folha fechada na data da demissão.</li>
+  </ul>
+</section>
+
+<section class="cap" id="holerites" data-t="Holerites do contador e eSocial">
+  <h2><span class="n">11</span> Holerites do contador e eSocial</h2>
+  <p class="onde"><span class="caminho">Pessoas › Importar Holerites</span></p>
+  <ol>
+    <li>Suba o PDF com os holerites que o contador mandou.</li>
+    <li>A IA separa página por página, reconhece cada pessoa pelo nome e CPF e arquiva na pasta dela.</li>
+    <li>O que não casar fica em <b>pendências</b>: escolha o colaborador certo e clique em Vincular.</li>
+    <li>Se quiser, envie para o colaborador <b>assinar no app</b>.</li>
+  </ol>
+  <p>Na mesma tela fica a ligação com o <b>eSocial</b>: envie o certificado A1 ao cofre, <b>Teste a conexão</b> e <b>Baixe do eSocial</b> o que o contador transmitiu, para comparar com a folha do Kronos. O governo só libera esse download a partir do dia 8 de cada mês.</p>
+</section>
+
+<section class="cap" id="contabilidade" data-t="Contabilidade">
+  <h2><span class="n">12</span> Contabilidade</h2>
+  <p class="onde"><span class="caminho">Operação › Contabilidade</span></p>
+  <ul>
+    <li><b>Planilha Contábil</b> — a folha do mês no modelo do seu contador (os códigos das rubricas são editáveis em <b>Salvar códigos</b>), em CSV, PDF ou impressa.</li>
+    <li><b>Colaboradores sem folha lançada</b> — cada nome diz o <b>motivo</b> e leva à correção.</li>
+    <li><b>Resumo de Encargos</b> — INSS, IRRF e FGTS da competência e, fora do Simples, INSS patronal, RAT e terceiros. O regime e as alíquotas ficam no quadro de encargos.</li>
+    <li><b>Transmissão própria ao governo</b> — chave para quando a empresa deixar o contador externo (eSocial, DCTFWeb, FGTS Digital). Nasce desligada; só o master liga, digitando TRANSMITIR. Desligada, o contador transmite e o Kronos só gera e exporta.</li>
+  </ul>
+  <p>Escritórios de contabilidade usam ainda o <b>Kronos Contábil</b> (menu <b>Contábil (escritório)</b>): honorários e cobrança, rotina de obrigações, portal do cliente e escrituração. Lá, o botão <b>Trazer a folha do Kronos</b> lança a folha na contabilidade.</p>
+</section>
+
+<section class="cap" id="mais" data-t="Documentos, EPIs, comunicação e rubricas">
+  <h2><span class="n">13</span> Documentos, EPIs, comunicação e rubricas</h2>
+  <ul>
+    <li><b>Documentos (do colaborador)</b> — o que os colaboradores enviam pelo app (declarações, comprovantes). Atestados aparecem direto na Folha de Ponto.</li>
+    <li><b>Documentos da Empresa</b> — guias, comprovantes de VT/VR, FGTS, INSS, notas — organizados em pastas, com <b>Baixar período (.zip)</b> para auditoria.</li>
+    <li><b>Estoque / EPIs</b> — itens com CA, nota fiscal, saldo e baixas; a entrega de EPI gera recibo assinado pelo colaborador.</li>
+    <li><b>Comunicação</b> — avisos para o app do colaborador, por pessoa, setor, local, escala ou turno, com confirmação de leitura.</li>
+    <li><b>Rubricas</b> — catálogo de proventos e descontos fixos (seguro de vida, por exemplo) que entram na folha.</li>
+  </ul>
+</section>
+
+<section class="cap" id="relatorios" data-t="Relatórios, LGPD e backup">
+  <h2><span class="n">14</span> Relatórios, LGPD e backup</h2>
+  <ul>
+    <li><b>Relatórios</b> — cadastral, contatos, por setor, por local, férias, afastados, benefícios, financeiro, fechamento mensal e o <b>Dossiê do Colaborador</b> (histórico completo para processos). A maioria sai em PDF e CSV; permita pop-up no navegador.</li>
+    <li><b>Conformidade LGPD</b> — semáforo das verificações, vigia de eventos sensíveis, encarregado (DPO) e relatório.</li>
+    <li><b>Banco de Dados</b> (botão <b>Mais</b> no pé do menu) — o <b>auto-backup</b> fica ligado e mostra o último horário; também dá para exportar e importar um backup.</li>
+  </ul>
+</section>
+
+<section class="cap" id="ajuda" data-t="Ajuda e suporte">
+  <h2><span class="n">15</span> Ajuda e suporte</h2>
+  <ul>
+    <li><b>✦ Explicar esta tela</b> — tira um print do que você está vendo e a IA explica, com as regras do Kronos, se é comportamento esperado ou erro de cadastro.</li>
+    <li><b>❓ Ajuda &amp; Suporte</b> — <b>Tira-dúvidas</b> (pergunte em português), <b>Falar com o suporte</b> (abre um chamado; a resposta chega aqui e o ❓ fica marcado) e <b>Central de Ajuda</b> (perguntas rápidas e este manual).</li>
+  </ul>
+</section>
+
+<div class="vazio oculto" id="nada">Nada encontrado. Tente outra palavra, ou pergunte no ❓ › Tira-dúvidas do Kronos.</div>
+<p class="rodape">DR Systems · DRG-Kronos · Manual do Gestor e do RH · atualizado em 04/12/2026</p>
+</main>
+</div>
+
+<script>
+(function(){
+  const caps=[...document.querySelectorAll('section.cap')];
+  const nav=document.getElementById('indice');
+  caps.forEach(c=>{ const a=document.createElement('a'); a.href='#'+c.id; a.textContent=c.querySelector('h2 .n').textContent+'. '+c.dataset.t; nav.appendChild(a); });
+  const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  const q=document.getElementById('q');
+  q.addEventListener('input',()=>{
+    const t=norm(q.value.trim()); let n=0;
+    caps.forEach(c=>{ const ok=!t||norm(c.textContent).includes(t); c.classList.toggle('oculto',!ok); if(ok) n++; });
+    [...nav.querySelectorAll('a')].forEach((a,i)=>a.classList.toggle('oculto',caps[i].classList.contains('oculto')));
+    document.getElementById('nada').classList.toggle('oculto',n>0);
+  });
+  // destaca no índice o capítulo da tela
+  const io=new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting){ nav.querySelectorAll('a').forEach(a=>a.classList.toggle('ativo',a.getAttribute('href')==='#'+e.target.id)); } }),{rootMargin:'-20% 0px -70% 0px'});
+  caps.forEach(c=>io.observe(c));
+})();
+</script>
+</body>
+</html>

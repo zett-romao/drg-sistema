@@ -150,7 +150,7 @@ async function _cajPerguntar(btn){
   const perg = (t && t.value || '').trim(); if (!perg) { if (t) t.focus(); return; }
   await drgSubmit(btn, async () => {
     _cajChat.push({ role:'user', content:perg });
-    const manual = KRONOS_FAQ.map(f => `- ${f.titulo}: ${f.corpo}`).join('\n');
+    const manual = KRONOS_FAQ.map(f => `- ${f.titulo}: ${f.corpo}`).join('\n') + (await _cajManualTexto());
     const hist = _cajChat.slice(-10).map(m => (m.role === 'user' ? 'GESTOR: ' : 'VOCÊ: ') + m.content).join('\n');
     const prompt = `${AJUDA_IA_CEREBRO}\n\nATENÇÃO: nesta conversa NÃO há imagem da tela — responda pelo texto. Responda pelo que o Kronos FAZ (manual abaixo e as regras acima); se não souber ou o recurso não existir, diga isso claramente e sugira o botão "Não resolveu? Chamar suporte". Nunca invente botão, tela ou recurso.\n\nMANUAL DO KRONOS:\n${manual}\n\nCONVERSA ATÉ AGORA:\n${hist}\n\nResponda à última mensagem do GESTOR.`;
     try {
@@ -164,6 +164,19 @@ async function _cajPerguntar(btn){
   }, {}).catch(() => {});
 }
 
+// 📖 O manual completo (manual.html) também vai para a IA — texto puro, lido uma vez por sessão. #manual-gestor
+let _cajManualCache = null;
+async function _cajManualTexto(){
+  if (_cajManualCache !== null) return _cajManualCache;
+  try {
+    const r = await fetch('manual.html', { cache:'no-cache' });
+    const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+    d.querySelectorAll('script,style,nav,header').forEach(x => x.remove());
+    _cajManualCache = '\n\nMANUAL DO GESTOR (manual.html):\n' + d.body.textContent.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, 24000);
+  } catch (_) { _cajManualCache = ''; }
+  return _cajManualCache;
+}
+
 // ---- 📘 Central de Ajuda ----
 function _cajRenderFaq(busca){
   const c = document.getElementById('caj-conteudo'); if (!c) return;
@@ -172,6 +185,7 @@ function _cajRenderFaq(busca){
   const itens = KRONOS_FAQ.filter(f => !q || norm(f.titulo + ' ' + f.corpo + ' ' + f.cat).includes(q));
   const cats = [...new Set(itens.map(f => f.cat))];
   c.innerHTML = `
+    <a class="btn btn-primary" href="manual.html" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;gap:8px;min-height:42px;margin-bottom:10px;text-decoration:none"><i class="fa-solid fa-book-open"></i> Abrir o Manual do Gestor completo</a>
     <div class="form-group"><input type="text" id="caj-busca" placeholder="Buscar no manual (ex.: férias, hora extra, Pix)" value="${_cajE(busca)}" oninput="_cajRenderFaqBusca(this.value)"></div>
     <div style="max-height:52vh;overflow:auto">
       ${cats.map(cat => `<div style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#1565C0;margin:12px 0 6px">${_cajE(cat)}</div>` +

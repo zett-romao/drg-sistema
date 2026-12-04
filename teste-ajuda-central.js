@@ -24,6 +24,16 @@ const faltando = [...citados].filter(c => ![...menu].some(m => m === c || m.star
 checa(citados.size >= 8, `${citados.size} telas citadas pelo manual`);
 checa(faltando.length === 0, 'toda tela citada existe no menu' + (faltando.length ? ' — faltando: ' + faltando.join(', ') : ''));
 
+// 📖 Manual do gestor: todo caminho "Grupo › Item" citado existe no menu; está linkado no ❓ e vai para a IA.
+const man = ler('manual.html');
+const caminhos = [...man.matchAll(/<span class="caminho">([^<]+)<\/span>/g)].map(m => m[1].replace(/&amp;/g, '&').split(' › '));
+const itensMenu = [...menu];
+const ruins = caminhos.filter(c => c.length >= 2 && !c.slice(1).every(parte => itensMenu.some(m => m === parte.trim() || m.startsWith(parte.trim()) || parte.trim().startsWith(m))));
+checa(caminhos.length >= 10, `${caminhos.length} caminhos de menu no manual`);
+checa(ruins.length === 0, 'todo caminho do manual existe no menu' + (ruins.length ? ' — revisar: ' + ruins.map(c => c.join(' › ')).join('; ') : ''));
+checa(/href="manual\.html"/.test(js) && /_cajManualTexto\(\)/.test(js), 'manual linkado na Central de Ajuda e lido pela IA');
+checa(!/D\.R\. Global/.test(man.replace(/<!--[\s\S]*?-->/g, '')), 'manual genérico (não cita a D.R. Global)');
+
 // Botão, script e versão.
 checa(/id="btn-central-ajuda"[^>]*onclick="abrirCentralAjuda\(\)"/.test(ler('index.html')), 'botão ❓ no topo chama abrirCentralAjuda()');
 const vApp = (ler('index.html').match(/src="app\.js\?v=([^"]+)"/) || [])[1];

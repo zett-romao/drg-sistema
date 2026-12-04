@@ -73,3 +73,6 @@ jobs:
       # Central de Ajuda: manual só cita telas que existem; rotas de suporte no Worker. #central-ajuda
       - name: Central de Ajuda (teste-ajuda-central.js)
         run: node teste-ajuda-central.js
+      # PIN próprio do colaborador: conferência, PIN fraco, migração do antigo. #pin-proprio
+      - name: PIN do colaborador (teste-pin.js)
+        run: node teste-pin.js

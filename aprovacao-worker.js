@@ -940,6 +940,49 @@ async function fsFindEmployeeByRegistroInTenant(tenantId, fsValue, token){
   }
   return null;
 }
+// ── 🔐 PIN PRÓPRIO do colaborador (04/12/2026, dono: "bora ver o pin") #pin-proprio ──
+// Antes: PIN = emp.pin (texto puro no cadastro) ou os 4 últimos do CPF — e a ASSINATURA de documentos
+// conferia o CPF só no celular. Agora: cada um cria o próprio PIN (4 dígitos), guardado só como
+// PBKDF2 em emp.pinHash; a assinatura confere no servidor; o gestor "zera" (apaga pinHash/pin) e o
+// colaborador volta ao CPF até criar outro. emp.pin antigo migra para hash no 1º login certo.
+function _pinPadraoCpf(emp){ const c = String(emp.cpf || '').replace(/\D/g, ''); return c.length >= 4 ? c.slice(-4) : '0000'; }
+async function _pinConfere(emp, pin){
+  pin = String(pin || '').trim();
+  if (emp.pinHash) return { ok: await verifyPassword(pin, emp.pinHash), padrao:false, legado:false };
+  if (emp.pin)     return { ok: timingSafeEqual(pin, String(emp.pin)), padrao:false, legado:true };
+  return { ok: timingSafeEqual(pin, _pinPadraoCpf(emp)), padrao:true, legado:false };
+}
+// PIN fraco: repetido, sequência, o próprio CPF ou a data de nascimento.
+function _pinFraco(emp, pin){
+  if (!/^\d{4}$/.test(pin)) return 'O PIN precisa ter exatamente 4 números.';
+  if (/^(\d)\1{3}$/.test(pin)) return 'Não use 4 números iguais.';
+  if ('0123456789'.includes(pin) || '9876543210'.includes(pin)) return 'Não use sequência (1234, 4321...).';
+  if (pin === _pinPadraoCpf(emp)) return 'Não use os 4 últimos dígitos do CPF — esse é o PIN provisório.';
+  const n = String(emp.dataNascimento || '').replace(/\D/g, '');   // AAAAMMDD
+  if (n.length === 8 && [n.slice(6, 8) + n.slice(4, 6), n.slice(4, 6) + n.slice(6, 8), n.slice(0, 4)].includes(pin)) return 'Não use a sua data de nascimento.';
+  return '';
+}
+function _empPath(auth){ return (auth.tenantId ? 'tenants/' + auth.tenantId + '/' : '') + 'employees/' + auth.uid; }
+async function handlePontoPin(rota, auth, body, token, env){
+  if (auth.role !== 'colaborador') return { ok:false, erro:'só o próprio colaborador, pelo app do ponto' };
+  const caminho = _empPath(auth);
+  const emp = await fsGetDoc(caminho, token);
+  if (!emp) return { ok:false, erro:'colaborador não encontrado' };
+  const rlK = 'pin:' + (auth.tenantId || '') + ':' + auth.uid;
+  if (await rlBlocked(env, rlK)) return { ok:false, erro: RL_MSG };
+  const atual = await _pinConfere(emp, body.pin || body.pinAtual);
+  if (!atual.ok) { await rlFail(env, rlK); return { ok:false, erro: atual.padrao ? 'PIN incorreto. Use os 4 últimos dígitos do seu CPF.' : 'PIN incorreto.' }; }
+  await rlClear(env, rlK);
+  if (rota === 'conferir') return { ok:true, padrao: atual.padrao };   // assinatura de documento
+  if (rota === 'trocar') {
+    const novo = String(body.pinNovo || '').trim();
+    const fraco = _pinFraco(emp, novo); if (fraco) return { ok:false, erro: fraco };
+    await fsUpdate(caminho, { pinHash: await hashPassword(novo), pin: null, pinTrocadoEm: new Date().toISOString() }, token);
+    return { ok:true };
+  }
+  return { ok:false, erro:'rota de PIN desconhecida' };
+}
+
 async function handlePontoLogin(body, token, env){
   const matInput = String(body.matricula || '').trim();
   const pinInput = String(body.pin || '').trim();
@@ -969,14 +1012,17 @@ async function handlePontoLogin(body, token, env){
   if (emp.isentoPonto)
     return { ok:false, erro:'seu cargo é isento de controle de ponto — não precisa registrar batidas' };
 
-  // PIN aceito: campo emp.pin se houver, senão 4 últimos dígitos do CPF
-  const cpfClean    = String(emp.cpf || '').replace(/\D/g, '');
-  const pinEsperado = emp.pin || (cpfClean.length >= 4 ? cpfClean.slice(-4) : '0000');
-  if (!timingSafeEqual(pinInput, String(pinEsperado))) {
+  // PIN: o próprio (hash) → o antigo do cadastro (texto puro, migra agora) → 4 últimos do CPF (provisório). #pin-proprio
+  const conf = await _pinConfere(emp, pinInput);
+  if (!conf.ok) {
     await rlFail(env, 'pin:' + matInput);   // #rate-limit
-    return { ok:false, erro:'PIN incorreto. Use os 4 últimos dígitos do seu CPF.' };
+    return { ok:false, erro: conf.padrao ? 'PIN incorreto. Se ainda não criou o seu, use os 4 últimos dígitos do CPF.' : 'PIN incorreto. Esqueceu? Peça ao gestor para zerar o seu PIN.' };
   }
   await rlClear(env, 'pin:' + matInput);    // acertou → zera o contador
+  if (conf.legado) {
+    try { await fsUpdate((tenantId ? 'tenants/' + tenantId + '/' : '') + 'employees/' + emp.id,
+      { pinHash: await hashPassword(pinInput), pin: null, pinTrocadoEm: new Date().toISOString() }, token); } catch (_) {}
+  }
 
   // uid estável = id do doc do employee. Claim empId pra S3-C usar nas regras.
   // MT-3: carimba tenantId quando o login veio sob um tenant (regra meuTenant). #multitenant
@@ -984,7 +1030,7 @@ async function handlePontoLogin(body, token, env){
   if (tenantId) _claims.tenantId = tenantId;
   const customToken = await mintCustomToken(emp.id, _claims, env);
 
-  return { ok:true, customToken, emp: {
+  return { ok:true, customToken, trocarPin: !!conf.padrao, emp: {
     id:          emp.id,
     nome:        emp.nome || '',
     registro:    emp.registro,
@@ -1935,6 +1981,8 @@ export default {
       if (url.pathname === '/faturamento/enviar') return json(await handleFatEnviar(auth, body, token, env), 200, origin);
       if (url.pathname === '/faturamento/previa') return json(await handleFatPrevia(auth, body, token, env), 200, origin);
       if (url.pathname === '/faturamento/lista')  return json(await handleFatLista(auth, body, token, env), 200, origin);
+      if (url.pathname === '/ponto-pin/trocar' || url.pathname === '/ponto-pin/conferir')   // #pin-proprio
+        return json(await handlePontoPin(url.pathname.slice(11), auth, body, token, env), 200, origin);
       if (url.pathname === '/suporte/config')      return json(await handleSuporteConfig(auth, body, token), 200, origin);   // #central-ajuda
 
       if (url.pathname.startsWith('/suporte/'))  return json(await handleSuporte(url.pathname.slice(9), auth, body, token, env), 200, origin);

@@ -11493,6 +11493,7 @@ function openEmployeeModal(id=null){
     setVal('emp-posto',emp.posto||'');
     _garantirOpcaoPosto('emp-posto', emp.posto);   // posto inativo/renomeado não some do cadastro. #posto-inativo
     try{ _aplicarSetores(); }catch(_){}   // setor gravado que não está na lista do ramo continua aparecendo. #ramo-atividade
+    try{ _pinStatusRender(emp); }catch(_){}   // #pin-proprio
     setVal('emp-setor',emp.setor||'');
     setVal('emp-cargo',emp.cargo||'');
     setVal('emp-exame-data',emp.exameAdmissionalData||'');
@@ -11573,6 +11574,7 @@ function openEmployeeModal(id=null){
     renderFeriasList([]);
     renderHistoricoSalario([]);
     renderHistoricoPostos(null);
+    try{ _pinStatusRender(null); }catch(_){}   // #pin-proprio
     renderDependentes([]);
     // Reset dos novos campos pessoais
     ['emp-sexo','emp-rg-expedicao','emp-rg-orgao','emp-estado-civil',
@@ -31905,6 +31907,34 @@ async function _publicarRamo(forcar){
   const ramo=_ramo(), rotuloPosto=_VOCS[_ramoInfo().voc].Posto;
   if(!forcar){ try{ const atual=await DB.getDoc('configuracoes','publico'); if(atual && atual.ramo===ramo && atual.rotuloPosto===rotuloPosto) return; }catch(_){} }
   await DB.saveDoc('configuracoes','publico',{ ramo, rotuloPosto, atualizadoEm:new Date().toISOString() },true);
+}
+// 🔐 PIN do app do ponto (#pin-proprio): o colaborador cria o próprio (só o HASH fica no cadastro, gravado
+// pelo Worker). Esqueceu → o gestor ZERA: apaga pinHash/pin e ele volta a entrar com o final do CPF,
+// e o app pede um PIN novo. Ninguém (nem o gestor) vê ou define o PIN de outra pessoa.
+function _pinStatusRender(emp){
+  const el=document.getElementById('emp-pin-status'); if(!el) return;
+  const b=document.getElementById('emp-pin-zerar');
+  if(!emp){ el.textContent='o colaborador cria o próprio no 1º acesso (até lá: 4 últimos dígitos do CPF)'; if(b) b.disabled=true; return; }
+  if(b) b.disabled=!(emp.pinHash||emp.pin);
+  el.innerHTML = emp.pinHash
+    ? `<span style="color:#1B5E20;font-weight:600">PIN próprio criado</span>${emp.pinTrocadoEm?` em ${formatDateBr(String(emp.pinTrocadoEm).slice(0,10))}`:''}`
+    : emp.pin ? '<span style="color:#E65100;font-weight:600">PIN antigo do cadastro</span> (vira PIN protegido no próximo login)'
+    : '<span style="color:#E65100;font-weight:600">ainda provisório</span> — 4 últimos dígitos do CPF; o app pede para criar o próprio';
+}
+async function zerarPinColaborador(btn){
+  const id=State.editingEmployeeId; const emp=(State.employees||[]).find(e=>e.id===id);
+  if(!emp){ drgMsg('emp-pin-msg','erro','Salve o colaborador antes.'); return; }
+  if(!canEditModule('employees')){ drgMsg('emp-pin-msg','erro','Seu perfil é só de visualização.'); return; }
+  if(!(await drgConfirmar(`Zerar o PIN de ${emp.nome}?
+
+Ele volta a entrar com os 4 últimos dígitos do CPF e o app pede um PIN novo.`, { ok:'Zerar PIN' }))) return;
+  await drgSubmit(btn, async()=>{
+    const patch={ pinHash:null, pin:null, pinZeradoEm:new Date().toISOString(), pinZeradoPor:(Auth.currentUser&&Auth.currentUser.username)||'' };
+    await DB.merge('employees', id, patch); Object.assign(emp, patch);
+    try{ Auth.log('PIN_ZERADO', null, `${emp.nome} — volta ao PIN provisório (final do CPF)`); }catch(_){}
+    _pinStatusRender(emp);
+    return 'PIN zerado. Avise o colaborador: entra com os 4 últimos dígitos do CPF e cria um novo.';
+  }, { msg:'emp-pin-msg' }).catch(()=>{});
 }
 function _cctFuncoesDefault(){
   const r=_ramo();

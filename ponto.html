@@ -259,7 +259,7 @@
     </div>
     <div class="error-msg" id="login-erro"></div>
     <button class="btn-login" id="btn-entrar" onclick="doLogin()">Entrar</button>
-    <p class="hint-msg">O PIN são os <strong>4 últimos dígitos do seu CPF</strong>.<br>Em caso de dúvidas, fale com o gestor.</p>
+    <p class="hint-msg">No <strong>primeiro acesso</strong>, o PIN são os <strong>4 últimos dígitos do seu CPF</strong> — depois o app pede para você criar o seu.<br>Esqueceu o PIN? Peça ao gestor para zerar.</p>
   </div>
 </div>
 
@@ -273,6 +273,7 @@
       <div class="title">D.R. Global</div>
       <div class="sub">Ponto Eletrônico</div>
     </div>
+    <button class="logout-btn" onclick="_pinAbrirTroca(false)" title="Trocar meu PIN" style="margin-right:6px">🔐 PIN</button>
     <button class="logout-btn" onclick="doLogout()">Sair</button>
   </div>
 
@@ -803,6 +804,7 @@ async function doLogin() {
     }));
 
     await carregarHome();
+    if (data.trocarPin) setTimeout(() => _pinAbrirTroca(true, pin), 600);   // ainda no PIN provisório (CPF) #pin-proprio
 
   } catch (e) {
     console.error('Erro no login:', e);
@@ -3709,10 +3711,13 @@ async function confirmarAssinatura(){
     erro.style.display = 'block'; return;
   }
   const cpfClean = (currentEmp?.cpf || '').replace(/\D/g,'');
-  const pinEsperado = cpfClean.slice(-4);
-  if(pin !== pinEsperado){
-    erro.textContent = 'PIN incorreto. Use os 4 últimos dígitos do seu CPF.';
-    erro.style.display = 'block'; return;
+  // O PIN é conferido NO SERVIDOR (PIN próprio com hash, rate-limit). Antes era comparado aqui no
+  // celular com o final do CPF. Servidor ainda sem a rota nova → regra antiga, só nesse caso. #pin-proprio
+  try{
+    await _pinReq('conferir', { pin });
+  }catch(e){
+    if(!e.semRota){ erro.textContent = e.message || 'Não consegui conferir o PIN — verifique a internet.'; erro.style.display = 'block'; return; }
+    if(pin !== cpfClean.slice(-4)){ erro.textContent = 'PIN incorreto. Use os 4 últimos dígitos do seu CPF.'; erro.style.display = 'block'; return; }
   }
   const btn = document.getElementById('btn-confirmar-assinatura');
   btn.disabled = true; btn.textContent = 'Assinando...';
@@ -4108,6 +4113,49 @@ window.carregarHome = async function(){
   _carregarInboxHolerites();
   _carregarInboxRecibosBenef();
 };
+
+// ── 🔐 PIN próprio (#pin-proprio) — aqui no script principal (o teste do motor lê o ÚLTIMO bloco inline) ──
+// Chamada autenticada ao Worker (rotas /ponto-pin/*) com o token do colaborador. #pin-proprio
+const PONTO_PIN_URL = 'https://drg-aprovacao.zett-romao.workers.dev/ponto-pin/';
+async function _pinReq(rota, corpo){
+  const fu = firebase.auth().currentUser; if(!fu) throw new Error('Sessão expirada — saia e entre de novo.');
+  const r = await fetch(PONTO_PIN_URL + rota, { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(Object.assign({ idToken: await fu.getIdToken() }, corpo||{})) });
+  const j = await r.json().catch(()=>({}));
+  if(/rota desconhecida/i.test(String(j.error||''))) { const e = new Error('rota'); e.semRota = true; throw e; }
+  if(!r.ok || j.ok === false) throw new Error(j.erro || j.error || ('Erro ' + r.status));
+  return j;
+}
+let _pinAtualLogin = '';
+function _pinAbrirTroca(primeiro, pinAtual){
+  _pinAtualLogin = primeiro ? (pinAtual || '') : '';
+  document.getElementById('pin-troca-titulo').textContent = primeiro ? '🔐 Crie o seu PIN' : '🔐 Trocar o meu PIN';
+  document.getElementById('pin-troca-texto').style.display = primeiro ? '' : 'none';
+  document.getElementById('pin-troca-atual-wrap').style.display = primeiro ? 'none' : '';
+  ['pin-troca-atual','pin-troca-novo','pin-troca-conf'].forEach(id => document.getElementById(id).value = '');
+  const m = document.getElementById('pin-troca-msg'); m.style.display = 'none';
+  const b = document.getElementById('pin-troca-salvar'); b.disabled = false; b.textContent = 'Salvar PIN';
+  document.getElementById('modal-pin-troca').style.display = 'flex';
+}
+function _pinFecharTroca(){ document.getElementById('modal-pin-troca').style.display = 'none'; _pinAtualLogin = ''; }
+async function _pinSalvarTroca(){
+  const m = document.getElementById('pin-troca-msg'), b = document.getElementById('pin-troca-salvar');
+  const msg = (txt, ok) => { m.textContent = (ok ? '✓ ' : '⚠ ') + txt; m.style.color = ok ? '#1B5E20' : '#C62828'; m.style.display = 'block'; };
+  const atual = _pinAtualLogin || document.getElementById('pin-troca-atual').value.trim();
+  const novo = document.getElementById('pin-troca-novo').value.trim(), conf = document.getElementById('pin-troca-conf').value.trim();
+  if(!/^\d{4}$/.test(atual)) return msg('Digite o seu PIN atual (4 números).');
+  if(!/^\d{4}$/.test(novo)) return msg('O novo PIN precisa ter 4 números.');
+  if(novo !== conf) return msg('Os dois campos do novo PIN não estão iguais.');
+  b.disabled = true; b.textContent = '⏳ Salvando... aguarde';
+  try{
+    await _pinReq('trocar', { pinAtual: atual, pinNovo: novo });
+    msg('PIN salvo! Use o novo PIN para entrar e para assinar.', true);
+    setTimeout(_pinFecharTroca, 1800);
+  }catch(e){
+    msg(e.semRota ? 'A troca de PIN ainda está sendo ativada no servidor. Tente mais tarde.' : e.message);
+    b.disabled = false; b.textContent = 'Salvar PIN';
+  }
+}
 </script>
 
 <!-- ============================== -->
@@ -4181,11 +4229,33 @@ window.carregarHome = async function(){
   </div>
 </div>
 
+<!-- 🔐 CRIAR / TROCAR O PIN (#pin-proprio) -->
+<div id="modal-pin-troca" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:10001;align-items:center;justify-content:center;padding:20px" onclick="if(event.target===this)_pinFecharTroca()">
+  <div style="background:#fff;border-radius:14px;max-width:360px;width:100%;padding:22px;position:relative">
+    <button onclick="_pinFecharTroca()" title="Fechar" style="position:absolute;top:8px;right:10px;background:none;border:none;font-size:24px;color:#888;cursor:pointer;width:40px;height:40px">×</button>
+    <div style="font-weight:700;color:#1565C0;font-size:17px;margin-bottom:6px" id="pin-troca-titulo">🔐 Crie o seu PIN</div>
+    <div style="font-size:13px;color:#555;margin-bottom:12px" id="pin-troca-texto">Hoje você entra com os 4 últimos dígitos do CPF, que outras pessoas podem saber. Crie um PIN só seu, de 4 números — ele vale para entrar e para assinar documentos.</div>
+    <div id="pin-troca-atual-wrap"><div style="font-size:12px;font-weight:600;color:#444">PIN atual</div>
+      <input id="pin-troca-atual" type="password" inputmode="numeric" maxlength="4" placeholder="● ● ● ●" style="width:100%;padding:11px;border:2px solid #90CAF9;border-radius:8px;font-size:22px;text-align:center;letter-spacing:8px;font-family:monospace;margin:4px 0 10px"></div>
+    <div style="font-size:12px;font-weight:600;color:#444">Novo PIN</div>
+    <input id="pin-troca-novo" type="password" inputmode="numeric" maxlength="4" placeholder="● ● ● ●" style="width:100%;padding:11px;border:2px solid #1565C0;border-radius:8px;font-size:22px;text-align:center;letter-spacing:8px;font-family:monospace;margin:4px 0 10px">
+    <div style="font-size:12px;font-weight:600;color:#444">Repita o novo PIN</div>
+    <input id="pin-troca-conf" type="password" inputmode="numeric" maxlength="4" placeholder="● ● ● ●" style="width:100%;padding:11px;border:2px solid #1565C0;border-radius:8px;font-size:22px;text-align:center;letter-spacing:8px;font-family:monospace;margin:4px 0 8px">
+    <div style="font-size:11px;color:#777;margin-bottom:8px">Não vale: 4 números iguais, sequência (1234), o final do CPF ou a data de nascimento.</div>
+    <div id="pin-troca-msg" style="display:none;font-size:13px;font-weight:600;margin-bottom:8px"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button id="pin-troca-depois" onclick="_pinFecharTroca()" style="min-height:44px;background:#fff;color:#555;border:1px solid #ccc;border-radius:8px;font-weight:600;cursor:pointer">Agora não</button>
+      <button id="pin-troca-salvar" onclick="_pinSalvarTroca()" style="min-height:44px;background:#1565C0;color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer">Salvar PIN</button>
+    </div>
+  </div>
+</div>
+
+
 <!-- PIN PARA ASSINATURA -->
 <div id="modal-pin-assinatura" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:10000;align-items:center;justify-content:center;padding:20px">
   <div style="background:#fff;border-radius:14px;max-width:360px;width:100%;padding:24px">
     <div style="font-weight:700;color:#2E7D32;font-size:17px;margin-bottom:8px">🔐 Confirmar com PIN</div>
-    <div style="font-size:13px;color:#666;margin-bottom:14px">Para assinar eletronicamente esta folha, digite seu PIN de 4 dígitos (4 últimos do seu CPF).</div>
+    <div style="font-size:13px;color:#666;margin-bottom:14px">Para assinar eletronicamente, digite o seu PIN de 4 dígitos (o mesmo de entrar no app).</div>
     <input id="pin-assinatura-input" type="password" inputmode="numeric" maxlength="4" placeholder="● ● ● ●" style="width:100%;padding:14px;border:2px solid #2E7D32;border-radius:8px;font-size:24px;text-align:center;letter-spacing:8px;font-family:monospace;margin-bottom:8px">
     <div id="pin-assinatura-erro" style="display:none;color:#C62828;font-size:12px;margin-bottom:8px"></div>
     <div style="display:flex;gap:8px;margin-top:6px">

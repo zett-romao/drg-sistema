@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.8.0';
+  const VERSAO_TELA = '0.9.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -47,7 +47,7 @@
     const sec = document.createElement('section');
     sec.id = 'section-kcontabil'; sec.className = 'section';
     sec.innerHTML = `
-      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança, NFS-e e operacional (F1–F2) · tela ${VERSAO_TELA}</p></div></div>
+      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança, NFS-e, operacional e contábil (F1–F3) · tela ${VERSAO_TELA}</p></div></div>
       <div class="kc-abas" id="kc-abas"></div>
       <div id="kc-corpo"></div>
       <div class="modal-overlay hidden" id="kc-modal" onclick="if(event.target===this)KCont.fechar()">
@@ -116,6 +116,7 @@
     if (ar.honorarios) lst.push(['honorarios', 'fa-file-invoice-dollar', 'Honorários']);
     if (ar.financeiro) lst.push(['financeiro', 'fa-sack-dollar', 'Financeiro']);
     if (ar.operacional) lst.push(['operacional', 'fa-list-check', 'Operacional']);
+    if (ar.contabil) lst.push(['contabil', 'fa-scale-balanced', 'Contábil']);
     if (K.eu && K.eu.responsavel) lst.push(['acessos', 'fa-user-lock', 'Acessos'], ['auditoria', 'fa-link', 'Auditoria']);
     document.getElementById('kc-abas').innerHTML = lst.map(([k, i, t]) =>
       `<button type="button" class="btn ${K.aba === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.aba('${k}')"><i class="fa-solid ${i}"></i> ${t}</button>`).join('');
@@ -133,12 +134,13 @@
     try { K.eu = await req('GET', '/eu'); } catch (e) { abas(); return corpo(erroCard(e.message)); }
     const ar = (K.eu.acesso && K.eu.acesso.areas) || {};
     if ((K.aba === 'acessos' || K.aba === 'auditoria') && !K.eu.responsavel) K.aba = 'empresas';
-    if ((K.aba === 'honorarios' && !ar.honorarios) || (K.aba === 'financeiro' && !ar.financeiro) || (K.aba === 'operacional' && !ar.operacional)) K.aba = 'empresas';
+    if ((K.aba === 'honorarios' && !ar.honorarios) || (K.aba === 'financeiro' && !ar.financeiro) || (K.aba === 'operacional' && !ar.operacional) || (K.aba === 'contabil' && !ar.contabil)) K.aba = 'empresas';
     abas();
     if (K.aba === 'empresas') return telaEmpresas();
     if (K.aba === 'honorarios') return telaHonorarios();
     if (K.aba === 'financeiro') return telaFinanceiro();
     if (K.aba === 'operacional') return telaOperacional();
+    if (K.aba === 'contabil') return telaContabil();
     if (K.aba === 'acessos') return telaAcessos();
     return telaAuditoria();
   }
@@ -316,7 +318,9 @@
     corpo(`<div class="card" style="padding:16px">
       <p style="margin:0 0 10px;color:var(--text-muted)">O master do Kronos é o responsável e vê tudo. Os demais usuários só entram no Contábil com o acesso definido aqui: quais empresas e, em cada área, <b>só ver</b> ou <b>ver e editar</b>.</p>
       ${users.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Usuário</th><th>Empresas</th><th>Áreas</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>` : '<div class="kc-vazio">Nenhum usuário além do master.</div>'}
-      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.chavesApi()"><i class="fa-solid fa-key"></i> Integrações (API)</button></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.chavesApi()"><i class="fa-solid fa-key"></i> Integrações (API)</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.exportarTudo(this)"><i class="fa-solid fa-file-zipper"></i> Exportação completa</button></div>
+      <div id="kc-acessos-msg" class="form-msg kc-msg"></div>
     </div>`);
   }
   function acesso(uid) {
@@ -1435,6 +1439,317 @@
     try { await drgSubmit(btn, async () => (await req('DELETE', `/api-chaves/${id}`)).mensagem, { msg: 'kc-msg', depois: seAberto(chavesApi), espera: 1200 }); } catch (_) {}
   }
 
+
+  /* ══════════ F3 — CONTÁBIL: lançamentos, relatórios, conciliação, plano, períodos ══════════ */
+  K.ct = { empresa: null, sub: 'lancamentos', de: null, ate: null, contas: [], conta: null };
+  const centDe = (s) => { const t = String(s || '').trim().replace(/\s/g, ''); if (!t) return 0; const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
+  const v2 = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sdc = (c) => (c ? `${v2(Math.abs(c))} ${c > 0 ? 'D' : 'C'}` : '—');
+  const analiticas = () => (K.ct.contas || []).filter((c) => c.analitica && c.ativa);
+  const optConta = (sel, filtro) => analiticas().filter(filtro || (() => true)).map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? 'selected' : ''}>${esc(c.codigo)} ${esc(c.nome)}</option>`).join('');
+  const urlCt = (s) => `/empresas/${K.ct.empresa}${s}`;
+
+  async function telaContabil() {
+    if (!naAba('contabil')) return;
+    try { if (!K.empresas.length) K.empresas = (await req('GET', '/empresas')).empresas || []; } catch (e) { return corpo(erroCard(e.message)); }
+    if (!K.empresas.length) return corpo('<div class="kc-vazio">Cadastre uma empresa primeiro.</div>');
+    if (!K.ct.empresa || !K.empresas.some((e) => e.id === K.ct.empresa)) K.ct.empresa = K.empresas[0].id;
+    const h = hojeISO();
+    if (!K.ct.de) { K.ct.de = h.slice(0, 4) + '-01-01'; K.ct.ate = h; }
+    try { K.ct.contas = (await req('GET', urlCt('/contas'))).contas || []; } catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('contabil')) return;
+    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['periodos', 'Períodos']];
+    corpo(`<div class="card" style="padding:16px;margin:0 0 14px">
+        <div class="kc-filtros"><label>Empresa <select id="kct-emp" onchange="KCont.ctEmpresa(this.value)">${K.empresas.map((e) => `<option value="${e.id}" ${e.id === K.ct.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
+          <label>De <input type="date" id="kct-de" value="${K.ct.de}"></label><label>Até <input type="date" id="kct-ate" value="${K.ct.ate}"></label>
+          <button type="button" class="btn btn-outline" onclick="KCont.ctFiltrar()"><i class="fa-solid fa-filter"></i> Aplicar</button></div>
+        <div class="kc-acoes">${subs.map(([k, t]) => `<button type="button" class="btn ${K.ct.sub === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.ctSub('${k}')">${t}</button>`).join('')}</div>
+      </div><div id="kct-corpo"><div class="kc-vazio">⏳ Carregando…</div></div>`);
+    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, periodos: ctPeriodos })[K.ct.sub]();
+  }
+  const ctCorpo = (html) => { const el = document.getElementById('kct-corpo'); if (el) el.innerHTML = html; };
+  const ctErro = (e) => ctCorpo(erroCard(e.message));
+  function ctEmpresa(v) { K.ct.empresa = Number(v); K.ct.conta = null; telaContabil(); }
+  function ctFiltrar() { K.ct.de = document.getElementById('kct-de').value; K.ct.ate = document.getElementById('kct-ate').value; telaContabil(); }
+  function ctSub(k) { K.ct.sub = k; telaContabil(); }
+
+  /* lançamentos */
+  async function ctLancamentos() {
+    let r; try { r = await req('GET', urlCt(`/lancamentos?de=${K.ct.de}&ate=${K.ct.ate}`)); } catch (e) { return ctErro(e); }
+    K.ct.lanc = r.lancamentos || [];
+    const ed = pode('contabil');
+    const tipo = { abertura: 'abertura', encerramento: 'encerramento', estorno: 'estorno', normal: '' };
+    const lin = K.ct.lanc.map((l) => `<tr style="${l.estornadoPor ? 'opacity:.55' : ''}"><td>${l.numero}</td><td style="white-space:nowrap">${dBR(l.data)}</td>
+      <td>${esc(l.historico)} ${tipo[l.tipo] ? `<span class="kc-badge off">${tipo[l.tipo]}</span>` : ''}${l.estornadoPor ? ' <span class="kc-badge off">estornado</span>' : ''}
+        <br><small>${l.partidas.map((p) => `${p.debitoC ? 'D' : 'C'} ${esc(p.codigo)} ${esc(p.nome)} ${v2(p.debitoC || p.creditoC)}`).join(' · ')}</small></td>
+      <td style="white-space:nowrap">${v2(l.totalC)}</td>
+      ${ed ? `<td>${!l.estornadoPor && l.tipo !== 'estorno' ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.ctEstornar(${l.id})">Estornar</button>` : ''}</td>` : ''}</tr>`).join('');
+    ctCorpo(`<div class="card" style="padding:16px">
+      ${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Nº</th><th>Data</th><th>Histórico e partidas</th><th>Valor</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nenhum lançamento no período.</div>'}
+      <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-primary" onclick="KCont.ctNovo()"><i class="fa-solid fa-plus"></i> Novo lançamento</button>
+        <button type="button" class="btn btn-outline" onclick="KCont.ctAbertura()"><i class="fa-solid fa-flag"></i> Saldos de abertura</button>` : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.ctBaixar(this,'/diario.csv')"><i class="fa-solid fa-file-csv"></i> Livro diário (CSV)</button></div>
+      <div id="kct-msg" class="form-msg kc-msg"></div></div>`);
+  }
+  function linhaPartida(i, p) {
+    return `<div class="form-row kct-part" data-i="${i}"><div class="form-group" style="flex:3"><label>Conta</label><select class="kp-conta"><option value="">— escolha —</option>${optConta(p && p.contaId)}</select></div>
+      <div class="form-group"><label>Débito</label><input class="kp-d" inputmode="decimal" value="${p && p.d ? esc(p.d) : ''}" oninput="KCont.ctSomar()"></div>
+      <div class="form-group"><label>Crédito</label><input class="kp-c" inputmode="decimal" value="${p && p.c ? esc(p.c) : ''}" oninput="KCont.ctSomar()"></div></div>`;
+  }
+  function ctNovo() {
+    modal('Novo lançamento', `
+      <div class="form-row"><div class="form-group"><label>Data <span class="required">*</span></label><input type="date" id="kl-data" value="${hojeISO()}"></div>
+        <div class="form-group" style="flex:3"><label>Histórico <span class="required">*</span></label><input id="kl-hist" placeholder="ex.: Pagamento do aluguel de janeiro"></div></div>
+      <div id="kl-partes">${linhaPartida(0)}${linhaPartida(1)}</div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.ctMaisPartida()"><i class="fa-solid fa-plus"></i> Mais uma partida</button></div>
+      <p id="kl-soma" class="kc-ajuda">Débitos 0,00 · Créditos 0,00</p>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.ctSalvar(this)"><i class="fa-solid fa-floppy-disk"></i> Lançar</button></div>`);
+  }
+  function ctMaisPartida() { const d = document.getElementById('kl-partes'); d.insertAdjacentHTML('beforeend', linhaPartida(d.children.length)); }
+  function partidasDoForm() {
+    return [...document.querySelectorAll('#kl-partes .kct-part')].map((r) => ({ contaId: r.querySelector('.kp-conta').value, debitoC: centDe(r.querySelector('.kp-d').value), creditoC: centDe(r.querySelector('.kp-c').value) }))
+      .filter((p) => p.contaId || p.debitoC || p.creditoC);
+  }
+  function ctSomar() {
+    const ps = partidasDoForm(); const d = ps.reduce((s, p) => s + (p.debitoC || 0), 0), c = ps.reduce((s, p) => s + (p.creditoC || 0), 0);
+    const el = document.getElementById('kl-soma');
+    el.innerHTML = `Débitos <b>${v2(d)}</b> · Créditos <b>${v2(c)}</b> ${d === c && d ? '<span style="color:#1B5E20">✓ batem</span>' : d || c ? `<span style="color:#B71C1C">diferença ${v2(Math.abs(d - c))}</span>` : ''}`;
+  }
+  async function ctSalvar(btn) {
+    const ps = partidasDoForm();
+    try {
+      await drgSubmit(btn, async () => {
+        if (ps.some((p) => Number.isNaN(p.debitoC) || Number.isNaN(p.creditoC))) throw new Error('Valor inválido — use 1.234,56.');
+        return (await req('POST', urlCt('/lancamentos'), { data: document.getElementById('kl-data').value, historico: document.getElementById('kl-hist').value, partidas: ps })).mensagem;
+      }, { msg: 'kc-msg', depois: () => { fechar(); telaContabil(); }, espera: 1000 });
+      btn.disabled = true;
+    } catch (_) {}
+  }
+  function ctEstornar(id) {
+    const l = (K.ct.lanc || []).find((x) => x.id === id) || {};
+    modal('Estornar lançamento', `<p>Lançamento <b>nº ${l.numero}</b> de ${dBR(l.data)} — ${esc(l.historico)} (${v2(l.totalC)})</p>
+      <p class="kc-ajuda">Lançamento contábil não se apaga: o estorno grava o lançamento inverso e os dois ficam no livro.</p>
+      <div class="form-row"><div class="form-group"><label>Data do estorno</label><input type="date" id="ke-data" value="${hojeISO()}"></div>
+        <div class="form-group" style="flex:3"><label>Motivo <span class="required">*</span></label><input id="ke-mot"></div></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" style="background:#C62828;border-color:#C62828" onclick="KCont.ctConfEstorno(this,${id})">Estornar</button></div>`);
+  }
+  async function ctConfEstorno(btn, id) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/lancamentos/${id}/estornar`, { motivo: document.getElementById('ke-mot').value, data: document.getElementById('ke-data').value })).mensagem, { msg: 'kc-msg', depois: () => { fechar(); telaContabil(); }, espera: 1000 }); btn.disabled = true; } catch (_) {}
+  }
+  function ctAbertura() {
+    modal('Saldos de abertura', `<p class="kc-ajuda">Cole o balancete de abertura, uma conta por linha: <code>código;débito;crédito</code> (só contas 1 e 2 — ativo, passivo e PL). Ex.:<br><code>1.1.1.01;1.000,00;</code><br><code>2.3.1.01;;1.000,00</code></p>
+      <div class="form-group"><label>Data da abertura</label><input type="date" id="ka-data" value="${hojeISO().slice(0, 4)}-01-01"></div>
+      <div class="form-group"><label>Saldos</label><textarea id="ka-txt" rows="8" placeholder="código;débito;crédito"></textarea></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.ctSalvarAbertura(this)">Lançar abertura</button></div>`);
+  }
+  async function ctSalvarAbertura(btn) {
+    const linhas = document.getElementById('ka-txt').value.split(/\r?\n/).map((l) => l.split(/[;\t]/)).filter((c) => c[0] && c[0].trim())
+      .map((c) => ({ codigo: c[0].trim(), debitoC: centDe(c[1]), creditoC: centDe(c[2]) }));
+    try {
+      await drgSubmit(btn, async () => {
+        if (linhas.some((l) => Number.isNaN(l.debitoC) || Number.isNaN(l.creditoC))) throw new Error('Há valor inválido — use 1.234,56.');
+        return (await req('POST', urlCt('/abertura'), { data: document.getElementById('ka-data').value, linhas })).mensagem;
+      }, { msg: 'kc-msg', depois: () => { fechar(); telaContabil(); }, espera: 1200 });
+      btn.disabled = true;
+    } catch (_) {}
+  }
+
+  /* relatórios */
+  async function ctRelatorios() {
+    let bl, dre, bp;
+    try { [bl, dre, bp] = await Promise.all([req('GET', urlCt(`/balancete?de=${K.ct.de}&ate=${K.ct.ate}`)), req('GET', urlCt(`/dre?de=${K.ct.de}&ate=${K.ct.ate}`)), req('GET', urlCt(`/balanco?ate=${K.ct.ate}`))]); } catch (e) { return ctErro(e); }
+    const lb = bl.linhas.filter((l) => l.anteriorC || l.debitoC || l.creditoC).map((l) => `<tr style="${l.analitica ? '' : 'font-weight:700'}">
+      <td style="padding-left:${(l.nivel - 1) * 14 + 8}px;white-space:nowrap">${esc(l.codigo)}</td><td>${l.analitica ? `<a href="#" onclick="event.preventDefault();KCont.ctRazao(${l.id})">${esc(l.nome)}</a>` : esc(l.nome)}</td>
+      <td style="white-space:nowrap">${sdc(l.anteriorC)}</td><td>${v2(l.debitoC)}</td><td>${v2(l.creditoC)}</td><td style="white-space:nowrap">${sdc(l.atualC)}</td></tr>`).join('');
+    const ld = (t, c, forte, neg) => `<tr style="${forte ? 'font-weight:700' : ''}"><td>${t}</td><td style="text-align:right;${c < 0 ? 'color:#B71C1C' : ''}">${neg && c ? '(' + v2(c) + ')' : v2(c)}</td></tr>`;
+    ctCorpo(`<div class="card" style="padding:16px;margin:0 0 14px"><b>Balancete de verificação</b> <small>${dBR(bl.de)} a ${dBR(bl.ate)}</small> ${bl.fecha ? '<span class="kc-badge">✓ fecha</span>' : '<span class="kc-badge off" style="color:#B71C1C">⚠ não fecha</span>'}
+        ${lb ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Código</th><th>Conta</th><th>Saldo anterior</th><th>Débitos</th><th>Créditos</th><th>Saldo atual</th></tr></thead><tbody>${lb}</tbody></table></div>` : '<div class="kc-vazio">Sem movimento.</div>'}
+        <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.ctBaixar(this,'/balancete.csv')"><i class="fa-solid fa-file-csv"></i> Balancete (CSV)</button>
+          ${pode('contabil') ? `<input type="number" id="kct-ano" value="${Number(K.ct.ate.slice(0, 4))}" style="min-height:40px;max-width:110px"><button type="button" class="btn btn-outline" onclick="KCont.ctEncerrar(this)"><i class="fa-solid fa-lock"></i> Encerrar o exercício</button>` : ''}</div>
+        <div id="kct-msg" class="form-msg kc-msg"></div></div>
+      <div class="kc-kpis" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+        <div class="card" style="padding:16px"><b>DRE</b> <small>${dBR(dre.de)} a ${dBR(dre.ate)}</small><table class="data-table kc-tabela"><tbody>
+          ${ld('Receita bruta', dre.receitaBrutaC)}${ld('(-) Deduções', dre.deducoesC, false, true)}${ld('= Receita líquida', dre.receitaLiquidaC, true)}${ld('(-) Custos', dre.custosC, false, true)}${ld('= Lucro bruto', dre.lucroBrutoC, true)}
+          ${ld('(-) Pessoal', dre.despesasC.pessoal, false, true)}${ld('(-) Administrativas', dre.despesasC.administrativas, false, true)}${ld('(-) Tributárias', dre.despesasC.tributarias, false, true)}${ld('(-) Financeiras', dre.despesasC.financeiras, false, true)}
+          ${ld('+ Outras receitas', dre.outrasReceitasC)}${ld('= Resultado antes do IR/CSLL', dre.resultadoAntesIrC, true)}${ld('(-) IRPJ e CSLL', dre.irpjCsllC, false, true)}${ld('= RESULTADO LÍQUIDO', dre.resultadoLiquidoC, true)}</tbody></table></div>
+        <div class="card" style="padding:16px"><b>Balanço patrimonial</b> <small>em ${dBR(bp.ate)}</small> ${bp.fecha ? '<span class="kc-badge">✓ ativo = passivo + PL</span>' : '<span class="kc-badge off" style="color:#B71C1C">⚠ não fecha</span>'}<table class="data-table kc-tabela"><tbody>
+          ${ld('Ativo circulante', bp.ativo.circulanteC)}${ld('Ativo não circulante', bp.ativo.naoCirculanteC)}${ld('TOTAL DO ATIVO', bp.ativoTotalC, true)}
+          ${ld('Passivo circulante', bp.passivo.circulanteC)}${ld('Passivo não circulante', bp.passivo.naoCirculanteC)}${ld('Capital social', bp.pl.capitalC)}${ld('Reservas', bp.pl.reservasC)}
+          ${ld('Lucros/prejuízos acumulados', bp.pl.lucrosAcumuladosC)}${ld('Resultado do período (não encerrado)', bp.pl.resultadoDoPeriodoC)}${ld('TOTAL DO PASSIVO + PL', bp.passivoPlTotalC, true)}</tbody></table></div>
+      </div>
+      <p class="kc-ajuda">⚖ Escrituração e balanço exigem contador habilitado (CC arts. 1.182 e 1.184) — veja o responsável técnico no cadastro da empresa.</p>`);
+  }
+  async function ctRazao(contaId) {
+    let r; try { r = await req('GET', urlCt(`/razao?conta=${contaId}&de=${K.ct.de}&ate=${K.ct.ate}`)); } catch (e) { return modal('Razão', erroCard(e.message)); }
+    modal(`Razão — ${esc(r.conta.codigo)} ${esc(r.conta.nome)}`, `<p class="kc-ajuda">${dBR(r.de)} a ${dBR(r.ate)} · saldo anterior <b>${sdc(r.anteriorC)}</b></p>
+      ${r.movimentos.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Data</th><th>Nº</th><th>Histórico</th><th>Débito</th><th>Crédito</th><th>Saldo</th></tr></thead><tbody>
+      ${r.movimentos.map((m) => `<tr><td>${dBR(m.data)}</td><td>${m.numero}</td><td>${esc(m.historico)}</td><td>${m.debitoC ? v2(m.debitoC) : ''}</td><td>${m.creditoC ? v2(m.creditoC) : ''}</td><td style="white-space:nowrap">${sdc(m.saldoC)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="kc-vazio">Sem movimento no período.</div>'}
+      <p>Saldo final: <b>${sdc(r.atualC)}</b></p><div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.fechar()">Fechar</button></div>`);
+  }
+  async function ctEncerrar(btn) {
+    const ano = document.getElementById('kct-ano').value;
+    if (!(await drgConfirmar(`Encerrar o exercício de ${ano}? As receitas, custos e despesas do ano são zeradas contra lucros ou prejuízos acumulados (dá para estornar depois).`, { ok: 'Encerrar' }))) return;
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', urlCt('/encerrar'), { ano: Number(ano) }); return r.mensagem; }, { msg: 'kct-msg' }); } catch (_) { return; }
+    await ctRelatorios(); drgMsg('kct-msg', 'ok', r.mensagem);
+  }
+  async function ctBaixar(btn, caminho) {
+    try {
+      await drgSubmit(btn, async () => {
+        const fu = firebase.auth().currentUser;
+        const r = await fetch(`${api()}/contabil/api${urlCt(caminho)}?de=${K.ct.de}&ate=${K.ct.ate}`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+        const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || 'relatorio.csv';
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = nome;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        return 'Arquivo baixado.';
+      }, { msg: 'kct-msg' });
+    } catch (_) {}
+  }
+
+  /* conciliação */
+  async function ctConciliacao() {
+    const bancos = analiticas().filter((c) => c.banco);
+    if (!bancos.length) return ctCorpo('<div class="card" style="padding:16px"><div class="kc-aviso" style="cursor:pointer" onclick="KCont.ctSub(\'plano\')">Nenhuma conta marcada como BANCO no plano — clique para marcar.</div></div>');
+    if (!K.ct.conta || !bancos.some((b) => b.id === K.ct.conta)) K.ct.conta = bancos[0].id;
+    let r, docs;
+    try { [r, docs] = await Promise.all([req('GET', urlCt(`/extratos?conta=${K.ct.conta}`)), req('GET', urlCt('/documentos')).catch(() => ({ documentos: [] }))]); } catch (e) { return ctErro(e); }
+    K.ct.ext = r.extratos || [];
+    const ed = pode('contabil');
+    const ofxs = (docs.documentos || []).filter((d) => /\.ofx$/i.test(d.nome));
+    const lin = K.ct.ext.map((e) => `<tr><td style="white-space:nowrap">${dBR(e.data)}</td><td>${esc(e.memo)}</td><td style="white-space:nowrap;${e.valorC < 0 ? 'color:#B71C1C' : 'color:#1B5E20'}">${v2(e.valorC)}</td>
+      <td>${!ed ? '' : e.sugestao && e.sugestao.tipo === 'lancamento'
+        ? `<small>casa com o lançamento nº ${e.sugestao.numero} de ${dBR(e.sugestao.data)}</small><br><button type="button" class="btn btn-sm btn-primary" onclick="KCont.ctConciliar(this,${e.id},${e.sugestao.lancamentoId})">✓ Conciliar</button>`
+        : `<select id="kx-c${e.id}" style="max-width:260px"><option value="">— conta —</option>${optConta(e.sugestao && e.sugestao.contaId, (c) => !c.banco)}</select>
+           <label class="kc-check" style="margin:4px 0"><input type="checkbox" id="kx-l${e.id}" ${e.sugestao ? '' : 'checked'}> lembrar para os próximos</label>
+           <div class="kc-linha-btns"><button type="button" class="btn btn-sm btn-primary" onclick="KCont.ctClassificar(this,${e.id})">Lançar</button>
+           <button type="button" class="btn btn-sm btn-outline" onclick="KCont.ctIgnorar(this,${e.id})">Fora da contabilidade</button></div>`}</td></tr>`).join('');
+    ctCorpo(`<div class="card" style="padding:16px">
+      <div class="kc-filtros"><label>Conta banco <select onchange="KCont.ctConta(this.value)">${bancos.map((b) => `<option value="${b.id}" ${b.id === K.ct.conta ? 'selected' : ''}>${esc(b.codigo)} ${esc(b.nome)}</option>`).join('')}</select></label></div>
+      ${ed ? `<div class="form-row"><div class="form-group"><label>Importar extrato OFX</label><input type="file" id="kx-ofx" accept=".ofx"></div>
+        ${ofxs.length ? `<div class="form-group"><label>…ou um extrato que o cliente mandou pelo portal</label><select id="kx-doc"><option value="">— escolha —</option>${ofxs.map((d) => `<option value="${d.id}">${esc(d.nome)} (${dBR(d.criadoEm)})</option>`).join('')}</select></div>` : ''}</div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.ctImportar(this)"><i class="fa-solid fa-file-import"></i> Importar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.ctAuto(this)"><i class="fa-solid fa-wand-magic-sparkles"></i> Conciliar automático</button></div>` : ''}
+      <div id="kct-msg" class="form-msg kc-msg"></div>
+      ${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Data</th><th>Histórico do banco</th><th>Valor</th><th></th></tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nada pendente nesta conta. 👍</div>'}</div>`);
+  }
+  function ctConta(v) { K.ct.conta = Number(v); ctConciliacao(); }
+  async function ctImportar(btn) {
+    const f = document.getElementById('kx-ofx').files[0]; const doc = document.getElementById('kx-doc') && document.getElementById('kx-doc').value;
+    let r;
+    try {
+      await drgSubmit(btn, async () => {
+        if (!f && !doc) throw new Error('Escolha o arquivo OFX (ou um extrato do portal).');
+        r = await req('POST', urlCt('/extratos'), f ? { contaId: K.ct.conta, ofx: await lerArquivo64(f), base64: true } : { contaId: K.ct.conta, documentoId: Number(doc) });
+        return r.mensagem;
+      }, { msg: 'kct-msg', texto: '⏳ Lendo o extrato...' });
+    } catch (_) { return; }
+    await ctConciliacao(); drgMsg('kct-msg', 'ok', r.mensagem);
+  }
+  async function ctAuto(btn) {
+    let r;
+    try { await drgSubmit(btn, async () => { r = await req('POST', urlCt('/conciliacao-automatica'), { contaId: K.ct.conta }); return r.mensagem; }, { msg: 'kct-msg', texto: '⏳ Conciliando... aguarde' }); } catch (_) { return; }
+    await ctConciliacao(); drgMsg('kct-msg', r.erros && r.erros.length ? 'erro' : 'ok', r.mensagem);
+  }
+  async function ctConciliar(btn, id, lid) {
+    let r; try { await drgSubmit(btn, async () => { r = await req('POST', `/extratos/${id}/conciliar`, { lancamentoId: lid }); return r.mensagem; }, { msg: 'kct-msg' }); } catch (_) { return; }
+    await ctConciliacao(); drgMsg('kct-msg', 'ok', r.mensagem);
+  }
+  async function ctClassificar(btn, id) {
+    const e = (K.ct.ext || []).find((x) => x.id === id) || {};
+    let r;
+    try {
+      await drgSubmit(btn, async () => {
+        const contaId = document.getElementById('kx-c' + id).value; if (!contaId) throw new Error('Escolha a conta de contrapartida.');
+        r = await req('POST', `/extratos/${id}/classificar`, { contaId: Number(contaId), historico: e.memo, lembrar: document.getElementById('kx-l' + id).checked });
+        return r.mensagem;
+      }, { msg: 'kct-msg' });
+    } catch (_) { return; }
+    await ctConciliacao(); drgMsg('kct-msg', 'ok', r.mensagem);
+  }
+  function ctIgnorar(btn, id) {
+    const e = (K.ct.ext || []).find((x) => x.id === id) || {};
+    modal('Deixar fora da contabilidade', `<p>${dBR(e.data)} — ${esc(e.memo)} (${v2(e.valorC || 0)})</p>
+      <div class="form-group"><label>Por quê? <span class="required">*</span></label><input id="kx-mot" placeholder="ex.: transferência entre contas da própria empresa"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.ctConfIgnorar(this,${id})">Confirmar</button></div>`);
+  }
+  async function ctConfIgnorar(btn, id) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/extratos/${id}/ignorar`, { motivo: document.getElementById('kx-mot').value })).mensagem, { msg: 'kc-msg', depois: () => { fechar(); ctConciliacao(); }, espera: 900 }); btn.disabled = true; } catch (_) {}
+  }
+
+  /* plano de contas */
+  function ctPlano() {
+    const ed = pode('contabil');
+    const lin = K.ct.contas.map((c) => `<tr style="${c.analitica ? '' : 'font-weight:700'};${c.ativa ? '' : 'opacity:.5'}"><td style="padding-left:${(c.codigo.split('.').length - 1) * 14 + 8}px;white-space:nowrap">${esc(c.codigo)}</td>
+      <td>${esc(c.nome)}${c.banco ? ' <span class="kc-badge">banco</span>' : ''}${c.ativa ? '' : ' <span class="kc-badge off">inativa</span>'}</td><td>${c.analitica ? 'analítica' : 'sintética'}</td><td>${c.natureza === 'D' ? 'devedora' : 'credora'}</td>
+      <td>${ed && c.analitica ? `<div class="kc-linha-btns"><button type="button" class="btn btn-sm btn-outline" onclick="KCont.ctAltConta(this,${c.id},{ativa:${!c.ativa}})">${c.ativa ? 'Inativar' : 'Reativar'}</button>
+        ${/^1\.1\.1/.test(c.codigo) ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.ctAltConta(this,${c.id},{banco:${!c.banco}})">${c.banco ? 'Não é banco' : 'É banco'}</button>` : ''}</div>` : ''}</td></tr>`).join('');
+    ctCorpo(`<div class="card" style="padding:16px">
+      ${ed ? `<div class="form-row"><div class="form-group"><label>Código (embaixo de uma sintética)</label><input id="kpc-cod" placeholder="ex.: 1.1.1.04"></div>
+        <div class="form-group" style="flex:2"><label>Nome</label><input id="kpc-nome" placeholder="ex.: Banco do Brasil c/c 1234"></div></div>
+      <label class="kc-check"><input type="checkbox" id="kpc-banco"> É conta bancária (aparece na conciliação)</label>
+      <div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.ctNovaConta(this)"><i class="fa-solid fa-plus"></i> Criar conta</button></div>` : ''}
+      <div id="kct-msg" class="form-msg kc-msg"></div>
+      <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Código</th><th>Conta</th><th>Tipo</th><th>Natureza</th><th></th></tr></thead><tbody>${lin}</tbody></table></div></div>`);
+  }
+  async function ctNovaConta(btn) {
+    try { await drgSubmit(btn, async () => (await req('POST', urlCt('/contas'), { codigo: document.getElementById('kpc-cod').value, nome: document.getElementById('kpc-nome').value, banco: document.getElementById('kpc-banco').checked })).mensagem, { msg: 'kct-msg', depois: telaContabil, espera: 1000 }); } catch (_) {}
+  }
+  async function ctAltConta(btn, id, x) {
+    try { await drgSubmit(btn, async () => (await req('PUT', urlCt(`/contas/${id}`), x)).mensagem, { msg: 'kct-msg', depois: telaContabil, espera: 800 }); } catch (_) {}
+  }
+
+  /* períodos */
+  async function ctPeriodos() {
+    let r; try { r = await req('GET', urlCt('/periodos')); } catch (e) { return ctErro(e); }
+    const resp = K.eu && K.eu.responsavel, ed = pode('contabil');
+    const lin = (r.fechados || []).map((p) => `<tr><td>${cBR(p.competencia)}</td><td>${dBR(p.fechado_em)}</td><td>${esc(nomeDe(p.uid))}</td>
+      <td>${resp ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.ctReabrir(this,'${p.competencia}')">Reabrir</button>` : ''}</td></tr>`).join('');
+    ctCorpo(`<div class="card" style="padding:16px">
+      <p class="kc-ajuda">Mês fechado não aceita lançamento nem estorno — protege o que já foi entregue (balancete, guias, ECD). Só o responsável reabre, com motivo na auditoria.</p>
+      ${ed ? `<div class="kc-acoes"><input type="month" id="kpe-comp" value="${compHoje()}" style="min-height:40px"><button type="button" class="btn btn-primary" onclick="KCont.ctFecharMes(this)"><i class="fa-solid fa-lock"></i> Fechar o mês</button></div>` : ''}
+      <div id="kct-msg" class="form-msg kc-msg"></div>
+      ${lin ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Mês</th><th>Fechado em</th><th>Por</th><th></th></tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nenhum mês fechado.</div>'}</div>`);
+  }
+  async function ctFecharMes(btn) {
+    const comp = document.getElementById('kpe-comp').value;
+    if (!(await drgConfirmar(`Fechar ${cBR(comp)}? Depois disso o mês não aceita lançamento nem estorno.`, { ok: 'Fechar o mês' }))) return;
+    try { await drgSubmit(btn, async () => (await req('POST', urlCt('/periodos'), { competencia: comp })).mensagem, { msg: 'kct-msg', depois: ctPeriodos, espera: 1000 }); } catch (_) {}
+  }
+  function ctReabrir(btn, comp) {
+    modal(`Reabrir ${cBR(comp)}`, `<p class="kc-ajuda">O mês volta a aceitar lançamentos e estornos. O motivo fica na auditoria.</p>
+      <div class="form-group"><label>Motivo <span class="required">*</span></label><input id="kpe-mot"></div>
+      <div id="kc-msg" class="form-msg kc-msg"></div>
+      <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.fechar()">Cancelar</button>
+        <button type="button" class="btn btn-primary" onclick="KCont.ctConfReabrir(this,'${comp}')">Reabrir</button></div>`);
+  }
+  async function ctConfReabrir(btn, comp) {
+    try { await drgSubmit(btn, async () => (await req('POST', urlCt(`/periodos/${comp}/reabrir`), { motivo: document.getElementById('kpe-mot').value })).mensagem, { msg: 'kc-msg', depois: () => { fechar(); ctPeriodos(); }, espera: 1000 }); btn.disabled = true; } catch (_) {}
+  }
+
+  /* exportação completa (responsável) */
+  async function exportarTudo(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        const fu = firebase.auth().currentUser;
+        const r = await fetch(`${api()}/contabil/api/exportar/completo`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+        const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || 'kronos-contabil.json.gz';
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = nome;
+        document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        return 'Exportação completa baixada (JSON compactado, sem senhas nem certificados).';
+      }, { msg: 'kc-acessos-msg', texto: '⏳ Montando a exportação... aguarde' });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
@@ -1448,6 +1763,8 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
+    ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
   };

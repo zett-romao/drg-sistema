@@ -19499,6 +19499,8 @@ async function _executarFechamentoPeriodo(mes,ano,key,conf,automatico){
       : `${folhasAbertas.length} folha(s) de ${MESES[mes]}/${ano} fechadas com sucesso.`;
     toast(msg);
     Auth.log('PAYROLL_PERIODO_FECHADO',null,`${MESES[mes]}/${ano} — ${folhasAbertas.length} folhas`);
+    // eSocial automático: agenda a competência (sem travar o fechamento se o servidor não responder). #esocial-auto
+    _esocialAgendarCompetencia(mes, ano).catch(e=>console.warn('esocial agendar', e.message));
     _updatePainelFechamento(mes,ano);
     // Atualizar status badge da folha atual se estiver carregada
     _updateFolhaStatusBadge();
@@ -32502,6 +32504,86 @@ async function testarEsocial(btn){
   finally{ b64=null; senha=''; if(file&&senhaEl) senhaEl.value=''; }
 }
 
+// ── eSocial AUTOMÁTICO (pós-fechamento) ── #esocial-auto
+// Fechou a competência → agenda no servidor (que confere o eSocial sozinho, com o A1 do cofre, até o contador
+// transmitir). Quando o master abre o Kronos, a sincronização agenda o que faltou (fechamento automático numa sessão
+// sem permissão) e copia para cá os eventos que o servidor baixou. O botão manual continua existindo.
+async function _esocialAgendarCompetencia(mes, ano){
+  if(!(Auth.currentUser&&Auth.currentUser.role==='master')) return false;   // fica para a sincronização do master
+  const comp=`${ano}-${String(mes).padStart(2,'0')}`;
+  const cnpj=_esocialParams().cnpj; if(cnpj.length!==14) return false;
+  const cpfs=(State.payrolls||[]).filter(p=>+p.mes===+mes&&+p.ano===+ano)
+    .map(p=>{ const e=(State.employees||[]).find(x=>x.id===p.employeeId); return String((e&&e.cpf)||'').replace(/\D/g,''); }).filter(c=>c.length===11);
+  await _esocialReq('agendar',{cnpj, competencia:comp, tpAmb:1, cpfs:[...new Set(cpfs)]});
+  await DB.saveDoc('configuracoes','esocialSync',{agendadas:{[comp]:new Date().toISOString()}},true);
+  try{ Auth.log('ESOCIAL_AGENDADO', null, `Competência ${comp} agendada para download automático do eSocial`); }catch(_){}
+  return true;
+}
+let _esocialSyncRodando=false;
+async function _esocialSyncAuto(){
+  if(_esocialSyncRodando || !(Auth.currentUser&&Auth.currentUser.role==='master')) return;
+  _esocialSyncRodando=true;
+  try{
+    const cfg=(await DB.getDoc('configuracoes','esocialSync'))||{};
+    const agendadas=cfg.agendadas||{};
+    // 1) competências dos últimos 4 meses com TODAS as folhas fechadas e ainda não agendadas
+    const porComp={};
+    (State.payrolls||[]).forEach(p=>{ const k=`${p.ano}-${String(p.mes).padStart(2,'0')}`; (porComp[k]=porComp[k]||[]).push(p); });
+    const hoje=new Date(); const limite=`${new Date(hoje.getFullYear(),hoje.getMonth()-4,1).getFullYear()}-${String(new Date(hoje.getFullYear(),hoje.getMonth()-4,1).getMonth()+1).padStart(2,'0')}`;
+    for(const [k,ps] of Object.entries(porComp)){
+      if(k<limite || agendadas[k] || !ps.length || !ps.every(p=>p.status==='fechada')) continue;
+      try{ const [y,m]=k.split('-').map(Number); await _esocialAgendarCompetencia(m,y); }catch(e){ console.warn('esocial agendar',k,e.message); }
+    }
+    // 2) eventos que o servidor baixou sozinho → base do Kronos (em ordem, de onde parou)
+    let ult=+cfg.ultimoSeq||0, novos=0;
+    for(let guarda=0; guarda<50; guarda++){
+      const r=await _esocialReq('eventos?apos='+ult+'&limite=100',null,'GET');
+      const evs=r.eventos||[]; if(!evs.length) break;
+      const cpfEmp={}; (State.employees||[]).forEach(e=>{ const c=String(e.cpf||'').replace(/\D/g,''); if(c) cpfEmp[c]=e; });
+      for(const ev of evs){
+        if(ev.xml) await DB.saveDoc('esocialXml', _esocialDocId(ev.arquivoId||ev.nrRec||('s'+ev.seq)), { arquivoId:ev.arquivoId||'', nrRec:ev.nrRec||'', xml:ev.xml, baixadoEm:ev.baixadoEm||'' });
+        const emp=cpfEmp[ev.cpf||''];
+        await DB.saveDoc('esocialEventos', _esocialDocId(`${ev.tipo}_${ev.eventoId||ev.arquivoId}`), _sanitizeForFirestore({
+          tipo:ev.tipo, eventoId:ev.eventoId||'', arquivoId:ev.arquivoId||'', nrRec:ev.nrRec||'', perApur:ev.perApur||'', cpf:ev.cpf||'',
+          employeeId:emp?emp.id:null, employeeNome:emp?emp.nome:'', dados:ev.dados||{}, tpAmb:ev.tpAmb||1, competenciaBusca:ev.competencia||'',
+          baixadoEm:ev.baixadoEm||new Date().toISOString(), baixadoPor:'automático' }));
+        ult=Math.max(ult, +ev.seq||0); novos++;
+      }
+      await DB.saveDoc('configuracoes','esocialSync',{ultimoSeq:ult, sincronizadoEm:new Date().toISOString()},true);
+      if(evs.length<100) break;
+    }
+    if(novos){ toast(`✓ eSocial: ${novos} evento(s) novo(s) baixado(s) automaticamente.`,'success'); try{ Auth.log('ESOCIAL_SYNC', null, `${novos} evento(s) copiados do servidor`); }catch(_){} }
+  }catch(e){ console.warn('esocial sync', e.message); }
+  finally{ _esocialSyncRodando=false; }
+}
+// Agenda (status por competência) + "Verificar agora".
+async function renderEsocialAgenda(){
+  const box=document.getElementById('es-agenda'); if(!box) return;
+  if(!(Auth.currentUser&&Auth.currentUser.role==='master')){ box.innerHTML=''; return; }
+  try{
+    const r=await _esocialReq('agenda',null,'GET'); const ag=r.agenda||[];
+    const ST={aguardando:['#1565C0','⏳ aguardando o contador transmitir'],rodando:['#6A1B9A','🔄 verificando agora'],concluida:['#1B5E20','✓ concluída'],
+      sem_certificado:['#B71C1C','✗ sem certificado no cofre'],expirada:['#8D6E63','expirada (sem fechamento no eSocial em 60 dias)']};
+    const dt=s=>s?new Date(s).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+    box.innerHTML=!ag.length?'<div style="font-size:12px;color:var(--text-muted)">Nenhuma competência agendada ainda — ao fechar as folhas, ela entra aqui sozinha.</div>'
+      :`<div style="font-size:12px;font-weight:700;margin:6px 0">Download automático (depois do fechamento)</div><div style="overflow-x:auto"><table class="data-table" style="font-size:12px"><thead><tr><th>Competência</th><th>Situação</th><th>Última verificação</th><th>Próxima</th><th>Baixados</th><th></th></tr></thead><tbody>`
+      +ag.map(a=>{ const s=ST[a.status]||['#555',a.status]; return `<tr><td><strong>${esc(a.competencia.split('-').reverse().join('/'))}</strong></td>`
+        +`<td style="color:${s[0]};font-weight:600">${s[1]}${a.erro?`<div style="font-weight:400;color:#B45309;font-size:11px">${esc(a.erro.slice(0,160))}</div>`:''}</td>`
+        +`<td>${dt(a.ultima)}</td><td>${a.status==='aguardando'||a.status==='sem_certificado'?dt(a.proxima):'—'}</td><td>${(a.resumo&&a.resumo.gravadosTotal)||0}</td>`
+        +`<td>${a.status!=='concluida'?`<button class="btn btn-secondary btn-sm" onclick="verificarEsocialAgora(${a.id},this)">Verificar agora</button>`:''}</td></tr>`; }).join('')+'</tbody></table></div>';
+  }catch(e){ box.innerHTML='<span style="font-size:12px;color:#B71C1C">✗ Agenda indisponível: '+esc(e.message)+'</span>'; }
+}
+async function verificarEsocialAgora(id, btn){
+  const orig=btn?btn.innerHTML:''; if(btn){ btn.disabled=true; btn.innerHTML='⏳ Verificando... aguarde ~1 min'; }
+  const st=document.getElementById('es-status'); const say=(h,cor)=>{ if(st){ st.classList.remove('hidden'); st.style.color=cor||''; st.innerHTML=h; } };
+  try{
+    const r=await _esocialReq('agenda/'+id+'/verificar',{});
+    say(esc(String(r.mensagem||'').replace(/^✓\s*/,'✓ ')), r.erro?'#B45309':'#1B5E20');
+    await _esocialSyncAuto(); await renderEsocialAgenda(); renderEsocialBaixados();
+  }catch(e){ say('✗ '+esc(e.message),'#B71C1C'); }
+  finally{ if(btn){ btn.disabled=false; btn.innerHTML=orig; } }
+}
+
 // Resumo do que já foi baixado + conferência Kronos × eSocial da competência escolhida.
 function renderEsocialBaixados(){
   const box=document.getElementById('es-baixados'); if(!box) return;
@@ -33072,6 +33154,7 @@ function renderImportaHolerite(){
   try{ renderEventosContador(); }catch(_){}   // #holerite-eventos
   try{ renderEsocialBaixados(); }catch(_){}   // #esocial-download
   try{ carregarEsocialCofre(); }catch(_){}   // #esocial-cofre
+  try{ renderEsocialAgenda(); _esocialSyncAuto().then(()=>renderEsocialBaixados()); }catch(_){}   // #esocial-auto
   // ESCOPO POR POSTO: usuário restrito vê só o que está vinculado a colaborador dos
   // postos dele; a caixa de pendências (holerite ainda sem dono) fica com quem não tem
   // restrição. Filtrar AQUI, na fonte, garante que as listas, os contadores e a seleção
@@ -40831,6 +40914,7 @@ async function _carregarDadosPosLogin(){
     State.docsEmpresa = data;
     if(State.currentSection==='docsempresa') renderDocsEmpresa();
   });
+  setTimeout(()=>{ try{ _esocialSyncAuto(); }catch(_){} }, 20000);   // master: agenda o que faltou e traz o que o servidor baixou. #esocial-auto
   DB.listen('esocialEventos', data => {   // eventos baixados do eSocial (compactos; o XML bruto fica em esocialXml). #esocial-download
     State.esocialEventos = data;
     if(State.currentSection==='importaholerite'){ try{ renderEsocialBaixados(); }catch(_){} }

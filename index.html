@@ -2943,7 +2943,7 @@
         <!-- Baixar direto do eSocial (fonte oficial). #esocial-download -->
         <div class="card" style="margin-top:14px">
           <div class="card-header"><strong><i class="fa-solid fa-landmark"></i> Baixar direto do eSocial (fonte oficial)</strong>
-            <div style="font-size:12px;color:var(--text-muted);margin-top:2px">O Kronos baixa do governo o que o contador transmitiu: folha (S-1200), pagamentos (S-1210), tabela de rubricas (S-1010), admissões/afastamentos/desligamentos e os totalizadores que o próprio governo calcula (INSS S-5001, IRRF S-5002, FGTS S-5003). O consignado e a pensão do S-1200 passam a valer na folha no lugar do PDF. O certificado pode ir para o <strong>cofre</strong> do servidor (criptografado, nunca volta para a tela) ou ser usado só numa busca, sem guardar.</div></div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px">O Kronos baixa do governo o que o contador transmitiu: folha (S-1200), pagamentos (S-1210), tabela de rubricas (S-1010), admissões/afastamentos/desligamentos e os totalizadores que o próprio governo calcula (INSS S-5001, IRRF S-5002, FGTS S-5003). O consignado e a pensão do S-1200 passam a valer na folha no lugar do PDF. <strong>Automático:</strong> ao fechar as folhas, a competência é agendada e o Kronos confere o eSocial sozinho até o contador transmitir — o botão abaixo fica para qualquer eventualidade. O certificado pode ir para o <strong>cofre</strong> do servidor (criptografado, nunca volta para a tela) ou ser usado só numa busca, sem guardar.</div></div>
           <div class="card-body">
             <div class="form-row" style="align-items:end">
               <div class="form-group"><label>Competência</label><input type="month" id="es-competencia" onchange="renderEsocialBaixados()"></div>
@@ -2961,6 +2961,7 @@
               <button class="btn btn-primary" onclick="baixarEsocialCompetencia(this)"><i class="fa-solid fa-cloud-arrow-down"></i> Baixar do eSocial</button>
             </div>
             <div id="es-status" class="hidden" style="font-size:13px;margin:10px 0;padding:8px 10px;background:#F8FAFC;border:1px solid var(--border);border-radius:6px"></div>
+            <div id="es-agenda" style="margin-top:10px"></div>
             <div id="es-baixados" style="margin-top:10px"></div>
           </div>
         </div>
@@ -8607,7 +8608,7 @@
 </script>
 
   <script src="folha-merge.js?v=20261130c"></script>
-  <script src="app.js?v=20261204e-esocial-cofre"></script>
+  <script src="app.js?v=20261204f-esocial-auto"></script>
   <script src="contabil.js?v=20261204b-kc-f2"></script>
 </body>
 </html>

@@ -426,6 +426,62 @@ async function loadParametrosLegais(){
     const data = await DB.getDoc('configuracoes','parametrosLegais');
     if(data) State.parametrosLegais = { ...PARAMS_LEGAIS_DEFAULTS, ...data };
   } catch(e){ /* sem dados — usa defaults */ }
+  _syncTabelasLegaisRemotas().catch(e=>console.warn('tabelas-legais', e));   // #tabelas-auto
+}
+
+// ── ATUALIZAÇÃO AUTOMÁTICA DAS TABELAS OFICIAIS ─────────────────────────────────
+// Fonte: tabelas-legais.json (publicado junto com o app, uma entrada por VIGÊNCIA).
+// Regra: vale a vigência mais nova que já começou. Se ela for MAIS NOVA que a salva no
+// banco, é aplicada sozinha (a anterior vai p/ o histórico) e o master é avisado.
+// Mesma vigência → o que está salvo vence (inclusive edição manual). #tabelas-auto
+async function _syncTabelasLegaisRemotas(){
+  const r=await fetch('tabelas-legais.json?t='+Date.now(),{cache:'no-store'}); if(!r.ok) return;
+  const j=await r.json();
+  const hoje=new Date(); const agora=`${hoje.getFullYear()}-${String(hoje.getMonth()+1).padStart(2,'0')}`;
+  const vig=(j.tabelas||[]).filter(t=>t&&t.vigencia&&t.vigencia<=agora&&t.valores).sort((x,y)=>y.vigencia.localeCompare(x.vigencia))[0];
+  if(!vig) return;
+  const atual=State.parametrosLegais||{};
+  const vigAtual=atual.vigencia||'';
+  if(vigAtual && vigAtual>=vig.vigencia) return;            // já está nesta vigência (ou mais nova/manual)
+  const novo={ ...PARAMS_LEGAIS_DEFAULTS, ...atual, ...vig.valores, vigencia:vig.vigencia, origem:'automatica',
+    fonteAtualizacao:vig.fonte||'', publicadoEm:j.publicadoEm||'', updatedAt:new Date().toISOString() };
+  const hist=Array.isArray(atual.historico)?atual.historico.slice(-9):[];
+  if(vigAtual || atual.updatedAt){ const {historico:_h, ...semHist}=atual; hist.push({...semHist, substituidoEm:new Date().toISOString()}); }
+  novo.historico=hist;
+  State.parametrosLegais=novo;                                // vale já nesta sessão, p/ qualquer usuário
+  if(Auth.currentUser && Auth.currentUser.role==='master'){
+    await DB.saveDoc('configuracoes','parametrosLegais',novo,true);
+    try{ Auth.log('PARAMS_LEGAIS_AUTO', null, `Tabelas oficiais atualizadas sozinhas p/ a vigência ${vig.vigencia}`); }catch(_){}
+    toast(`✓ Tabelas de INSS/IRRF atualizadas automaticamente (vigência ${vig.vigencia.split('-').reverse().join('/')}). Confira em Configurações ▸ Parâmetros Legais.`,'success');
+  }
+}
+
+// SENTINELA: refaz o INSS de cada holerite importado (base "Sal. Contr. INSS" do contador)
+// com a tabela do Kronos. Divergiu em 2+ holerites → a tabela do Kronos ficou para trás:
+// avisa e registra (aparece no topo de Tabelas Oficiais). Pula quem teve férias no mês
+// (INSS de férias é calculado à parte). #tabelas-sentinela
+async function _sentinelaTabelaInss(recs){
+  const diverg=[];
+  (recs||[]).forEach(h=>{
+    if(!h||!h.eventosConferem||!(+h.baseInss>0)) return;
+    const evs=h.eventos||[];
+    if(evs.some(e=>/ferias/.test(_ihNorm(e.descricao)))) return;
+    const inssCont=evs.filter(e=>_contadorEventoCat(e.codigo,e.descricao)==='inss').reduce((s,e)=>s+(+e.desconto||0),0);
+    if(!(inssCont>0)) return;
+    const inssKr=calcINSS(+h.baseInss);
+    if(Math.abs(inssKr-inssCont)>0.05) diverg.push({nome:h.iaNome||h.employeeNome||'', base:+h.baseInss, contador:+inssCont.toFixed(2), kronos:inssKr});
+  });
+  const alerta = diverg.length>=2 ? { em:new Date().toISOString(), qtd:diverg.length, exemplos:diverg.slice(0,3) } : null;
+  try{
+    await DB.saveDoc('configuracoes','parametrosLegais',{alertaContador:alerta},true);
+    State.parametrosLegais={...(State.parametrosLegais||{}), alertaContador:alerta};
+  }catch(_){}
+  if(alerta){
+    const ex=diverg[0];
+    toast(`⚠ A tabela de INSS do Kronos não bate com o contador em ${diverg.length} holerite(s) (ex.: ${ex.nome}: base ${fmtMoney(ex.base)}, contador ${fmtMoney(ex.contador)} × Kronos ${fmtMoney(ex.kronos)}). Atualize em Configurações ▸ Parâmetros Legais ▸ Tabelas Oficiais.`,'warning');
+    try{ Auth.log('PARAMS_LEGAIS_DIVERGENCIA', null, JSON.stringify(alerta)); }catch(_){}
+  }
+  return alerta;
 }
 
 // Abre o modal de Parâmetros Legais. restaurar=true preenche com os defaults 2026.
@@ -449,6 +505,13 @@ function openParametrosLegais(restaurar){
     'pl-aviso-base':'avisoBase','pl-aviso-ano':'avisoPorAno','pl-aviso-max':'avisoMax'
   };
   for(const id in map) setVal(id, pl[map[id]]);
+  // Origem/vigência + alerta da sentinela. #tabelas-auto #tabelas-sentinela
+  const _inf=document.getElementById('pl-origem-info');
+  if(_inf){
+    const al=pl.alertaContador;
+    _inf.innerHTML=`<i class="fa-solid fa-rotate"></i> Vigência <strong>${esc((pl.vigencia||'—').split('-').reverse().join('/'))}</strong> · origem: <strong>${pl.origem==='manual'?'editada à mão'+(pl.editadoPor?' por '+esc(pl.editadoPor):''):(pl.origem==='automatica'?'automática (tabelas-legais.json'+(pl.publicadoEm?' de '+esc(pl.publicadoEm):'')+')':'padrão do sistema')}</strong>`
+      +(al?`<div style="margin-top:6px;color:#B71C1C"><i class="fa-solid fa-triangle-exclamation"></i> <strong>O INSS não bate com o contador</strong> em ${al.qtd} holerite(s) importado(s) — `+(al.exemplos||[]).map(e=>`${esc(e.nome)}: base ${fmtMoney(e.base)}, contador ${fmtMoney(e.contador)} × Kronos ${fmtMoney(e.kronos)}`).join('; ')+`. Ajuste as faixas abaixo.</div>`:'');
+  }
   document.getElementById('modal-parametros-legais').classList.remove('hidden');
   if(restaurar) toast('Valores de 2026 restaurados no formulário — clique em Salvar para confirmar.','warning');
 }
@@ -479,6 +542,9 @@ async function saveParametrosLegais(){
     avisoBase:parseInt(val('pl-aviso-base'))||30,
     avisoPorAno:parseInt(val('pl-aviso-ano'))||3,
     avisoMax:parseInt(val('pl-aviso-max'))||90,
+    // Edição manual: fica na vigência atual e vence a fonte automática dessa vigência. #tabelas-auto
+    vigencia:(State.parametrosLegais&&State.parametrosLegais.vigencia)||`${parseInt(val('pl-ano'))||PARAMS_LEGAIS_DEFAULTS.ano}-01`,
+    origem:'manual', editadoPor:(Auth.currentUser&&Auth.currentUser.username)||'—',
     updatedAt:new Date().toISOString()
   };
   const btn=document.querySelector('#modal-parametros-legais .btn-primary');
@@ -680,6 +746,7 @@ function renderParametrosLegais(){
   const cbN=document.getElementById('pl-dsrNoturno');      if(cbN) cbN.checked=_paramLegal('dsrNoturno')!==false;      // #dsr-noturno
   const cbN2=document.getElementById('pl-dsrNoturno12x36');if(cbN2) cbN2.checked=_paramLegal('dsrNoturno12x36')!==false;
   const cbMC=document.getElementById('pl-dsrBaseMesCivil'); if(cbMC) cbMC.checked=_paramLegal('dsrBaseMesCivil')!==false;   // #dsr-mes-civil
+  const cbRT=document.getElementById('pl-refNaoRendidaTributavel'); if(cbRT) cbRT.checked=_paramLegal('refNaoRendidaTributavel')!==false;   // #ref-nr-tributavel
   const cbAP=document.getElementById('pl-avisoAtrasoPush');  if(cbAP) cbAP.checked=_paramLegal('avisoAtrasoPush')!==false;   // #regra-ponto-he-atraso
   const cbAE=document.getElementById('pl-avisoAtrasoEmail'); if(cbAE) cbAE.checked=_paramLegal('avisoAtrasoEmail')===true;
 }
@@ -698,6 +765,7 @@ async function salvarParametrosLegais(){
     dsrNoturno:       !!document.getElementById('pl-dsrNoturno')?.checked,        // #dsr-noturno
     dsrNoturno12x36:  !!document.getElementById('pl-dsrNoturno12x36')?.checked,
     dsrBaseMesCivil:  !!document.getElementById('pl-dsrBaseMesCivil')?.checked,   // #dsr-mes-civil
+    refNaoRendidaTributavel: !!document.getElementById('pl-refNaoRendidaTributavel')?.checked,   // #ref-nr-tributavel
     vrDescCctPerc:    num('vrDescCctPerc',    PARAM_LEGAL_DEFAULTS.vrDescCctPerc),  // #vr-desc-cct
     avisoAtrasoPush:  !!document.getElementById('pl-avisoAtrasoPush')?.checked,
     avisoAtrasoEmail: !!document.getElementById('pl-avisoAtrasoEmail')?.checked,
@@ -6271,7 +6339,7 @@ function _reciboOficialLinhas(emp, p){
   // Refeição não rendida (intervalo intrajornada suprimido, hora cheia + 50%) — INDENIZATÓRIA (CLT 71 §4),
   // não-tributável: soma em totalPr/líquido mas NÃO entra na base INSS/IRRF/FGTS. #ref-nao-rendida
   const _refNR = p.refNaoRendidaValor||0;
-  if(_refNR>0) linhas.push({cod:'0085', nome:'Refeição não rendida (hora + 50%)', ref:(p.refNaoRendidaMin?minutesToStr(p.refNaoRendidaMin):'—'), pr:_refNR, de:0});
+  if(_refNR>0) linhas.push({cod:'0085', nome:p.refNaoRendidaTrib?'Horas Extras 50% (intervalo suprimido)':'Refeição não rendida (hora + 50%)', ref:(p.refNaoRendidaMin?minutesToStr(p.refNaoRendidaMin):'—'), pr:_refNR, de:0});
 
   // Descontos
   if(descFaltas>0){
@@ -6312,7 +6380,7 @@ function _reciboOficialLinhas(emp, p){
   const liquido   = totalPr - totalDe;
   // Proventos fixos NÃO-tributáveis (ex.: reembolso) não entram na base INSS, mesmo somando em totalPr.
   const _fixProvNtrib = _fixas.filter(f=>f.tipo==='P' && !f.incideINSS).reduce((s,f)=>s+(f.valor||0),0);
-  const baseINSS  = Math.max(0, totalPr - descFaltas - _fixProvNtrib - _refNR);  // proventos tributáveis (faltas/proporcional já descontados; ref. não rendida é indenizatória → fora da base)
+  const baseINSS  = Math.max(0, totalPr - descFaltas - _fixProvNtrib - (p.refNaoRendidaTrib?0:_refNR));   // tributável quando paga como HE. #ref-nr-tributavel  // proventos tributáveis (faltas/proporcional já descontados; ref. não rendida é indenizatória → fora da base)
   const baseFGTS  = baseINSS;
   // Base IRRF espelha calcIRRF: bruto - INSS - (dependentes × dedução) - pensão - plano de saúde (Lei 9.250/95). #fix-plano-irrf
   // + desconto simplificado quando ele for maior que as deduções legais. #irrf-simplificado
@@ -17077,10 +17145,16 @@ function recalculate(){
     // entra na base de INSS/IRRF/FGTS (soma no totalBruto). 12x36 fica de fora (descanso
     // embutido na escala) — decisão do dono 2026-06-03. HE em BANCO não paga (he-valor=0). #dsr-he
     const _is12x36DSR = escalaFamilia(emp.escala||'5x2A')==='12x36';
+    // Refeição não rendida: indenizatória (CLT 71 §4º) OU paga como HE 50% tributável + DSR,
+    // como faz o contador. Param legal refNaoRendidaTributavel. 🔓 ALTERADA 04/12/2026 (dono:
+    // "o contador está certo"); original: sempre indenizatória, fora da base. #ref-nr-tributavel
+    const _refTrib = _paramLegal('refNaoRendidaTributavel')!==false;
+    setVal('payroll-ref-trib', _refTrib?'1':'0');
     const _dsrIncl12x36 = _paramLegal('dsrHe12x36')===true;   // param legal: 12x36 recebe DSR s/ HE?
     let dsrSobreHE = 0;
     if(!isentoPonto && salBase>0 && (!_is12x36DSR || _dsrIncl12x36)){
-      const _heBaseDSR = heValEnc + heCorridoValor;   // HE PAGA no mês (folha)
+      // Refeição não rendida tratada como HE (param) também reflete no DSR. #ref-nr-tributavel
+      const _heBaseDSR = heValEnc + heCorridoValor + (_refTrib ? refNaoRendidaValor : 0);   // HE PAGA no mês (folha)
       if(_heBaseDSR>0){
         const _ud=_diasUteisEDescansos(_mesR, _anoR, _locFeriadoEmp(emp));
         if(_ud.uteis>0 && _ud.descansos>0) dsrSobreHE = +(_heBaseDSR/_ud.uteis*_ud.descansos).toFixed(2);
@@ -17095,10 +17169,20 @@ function recalculate(){
       if(_udN.uteis>0 && _udN.descansos>0) dsrNoturno = +(noturnoEnc/_udN.uteis*_udN.descansos).toFixed(2);
     }
     setVal('payroll-dsr-noturno', dsrNoturno>0 ? dsrNoturno.toFixed(2) : '0.00');
-    const totalBruto=remuneracao+heValEnc+heCorridoValor+dsrSobreHE+dsrNoturno+noturnoEnc+acumuloEnc+insalubEnc+outProv+_rfT.provTrib;
-    const pensaoEnc  =emp.pensaoAlimenticia||0;
+    const totalBruto=remuneracao+heValEnc+heCorridoValor+dsrSobreHE+dsrNoturno+noturnoEnc+acumuloEnc+insalubEnc+outProv+_rfT.provTrib+(_refTrib?refNaoRendidaValor:0);
     const planoEnc   =emp.planoSaude||0;
     const inss=calcINSS(totalBruto);
+    // Pensão: a do cadastro; sem ela, a do último holerite do contador — se for "% do líquido",
+    // recalcula sobre (bruto − INSS) deste mês, como o contador. #holerite-eventos
+    let pensaoEnc=emp.pensaoAlimenticia||0;
+    const _pFech=(State.payrolls||[]).find(x=>x.employeeId===emp.id && +x.mes===_mesR && +x.ano===_anoR);
+    if(!pensaoEnc && !(_pFech && _pFech.status==='fechada')){
+      try{
+        const _hcP=_holeriteContadorRef(emp, _mesR, _anoR);
+        if(_hcP && _hcP.pensaoPerc>0) pensaoEnc=+((totalBruto-inss)*_hcP.pensaoPerc/100).toFixed(2);
+        else if(_hcP && _hcP.pensaoValor>0) pensaoEnc=_hcP.pensaoValor;
+      }catch(_){}
+    }
     const fgts=calcFGTS(totalBruto);
     const irrf=calcIRRF(totalBruto,emp.dependentesIRRF||0,pensaoEnc,planoEnc,inss);
     const adiantEnc=ativoAdiant?numVal('payroll-adiantamento-valor')||0:0;
@@ -17120,7 +17204,7 @@ function recalculate(){
     const _vrPercCct=+_paramLegal('vrDescCctPerc')||0;
     const vrDescCct=_vrPercCct>0 ? +((numVal('payroll-vr-total')||0)*_vrPercCct/100).toFixed(2) : 0;
     setVal('payroll-vr-desc-cct', vrDescCct>0 ? vrDescCct.toFixed(2) : '0.00');
-    const totalLiqFinal=Math.max(0,totalBruto+_rfT.provNtrib+refNaoRendidaValor-inss-irrf-pensaoEnc-planoEnc-outDesc-emprestEnc-vrDescCct-_rfT.desc-adiantEnc-atrasoEnc-descontoSaida-vtCoPartEnc);
+    const totalLiqFinal=Math.max(0,totalBruto+_rfT.provNtrib+(_refTrib?0:refNaoRendidaValor)-inss-irrf-pensaoEnc-planoEnc-outDesc-emprestEnc-vrDescCct-_rfT.desc-adiantEnc-atrasoEnc-descontoSaida-vtCoPartEnc);
     setVal('payroll-total-bruto',       totalBruto.toFixed(2));
     setVal('payroll-outros-proventos',  outProv.toFixed(2));
     setVal('payroll-outros-descontos',  outDesc.toFixed(2));
@@ -17291,7 +17375,15 @@ function loadPayrollRecord(id){
     if(_cons.total>0){
       if(!p.emprestimo || +p.emprestimo===0) setVal('payroll-emprestimo', _cons.total.toFixed(2));
       if(_cnote) _cnote.innerHTML=`<i class="fa-solid fa-building-columns" style="color:#6A1B9A"></i> Consignado recorrente: `+_cons.detalhe.map(d=>`${d.tipo==='publico'?'Público':'Privado'}${d.origem?' '+esc(d.origem):''} — parcela ${d.parcelaNum}/${d.parcelasTotais} (${fmtMoney(d.parcela)})`).join(' · ');
-    } else if(_cnote){ _cnote.innerHTML=''; }
+    } else {
+      // Sem consignado no cadastro: usa o que o CONTADOR descontou no último holerite importado
+      // (mesma competência ou a anterior). Só em folha aberta e sem valor já lançado. #holerite-eventos
+      const _hc=(p.status!=='fechada') ? _holeriteContadorRef(_adEmp, p.mes, p.ano) : null;
+      if(_hc && _hc.consignado>0){
+        if(!p.emprestimo || +p.emprestimo===0) setVal('payroll-emprestimo', _hc.consignado.toFixed(2));
+        if(_cnote) _cnote.innerHTML=`<i class="fa-solid fa-file-invoice-dollar" style="color:#6A1B9A"></i> Consignado conforme holerite do contador ${esc(_hc.comp.split('-').reverse().join('/'))}: `+_hc.consignadoItens.map(e=>`${esc(e.descricao||e.codigo)} (${fmtMoney(e.desconto)})`).join(' · ');
+      } else if(_cnote){ _cnote.innerHTML=''; }
+    }
   }catch(_){}
   // Jornada & Horas Extras
   setVal('payroll-entrada',       p.horarioEntrada||'');
@@ -17468,6 +17560,7 @@ async function savePayroll(){
     // Refeição não rendida (indenizatória, 50%) — snapshot p/ recibo/folha/contab. #ref-nao-rendida
     refNaoRendidaMin:   isentoPontoSave?0:(numVal('payroll-ref-nao-rendida-min')||0),
     refNaoRendidaValor: isentoPontoSave?0:(numVal('payroll-ref-nao-rendida-valor')||0),
+    refNaoRendidaTrib:  val('payroll-ref-trib')==='1',   // snapshot: entrou na base/DSR como HE? #ref-nr-tributavel
     // Período e status
     periodoDe: val('payroll-periodo-de')||'',
     periodoAte: val('payroll-periodo-ate')||'',
@@ -32117,7 +32210,7 @@ async function _ihGeminiHolerite(base64Data, mimeType){
   const prompt=`Você é um sistema de leitura de HOLERITE / CONTRACHEQUE / RECIBO DE PAGAMENTO DE SALÁRIO brasileiro. Analise a imagem/PDF e extraia os dados do COLABORADOR com PRECISÃO MÁXIMA. Pode ser digitado ou digitalizado.
 
 Retorne SOMENTE um JSON válido, COMPACTO, em UMA linha, com este formato EXATO:
-{"encontrou":true,"nome":"...","cpf":"...","competencia":"AAAA-MM","liquido":0.00,"empresa":"..."}
+{"encontrou":true,"nome":"...","cpf":"...","competencia":"AAAA-MM","liquido":0.00,"empresa":"...","salarioBase":0.00,"baseInss":0.00,"eventos":[{"codigo":"...","descricao":"...","referencia":"...","vencimento":0.00,"desconto":0.00}]}
 
 REGRAS:
 - "encontrou": true se for um holerite/contracheque legível; false se não for holerite ou estiver ilegível (aí os outros campos vêm vazios/0).
@@ -32126,6 +32219,8 @@ REGRAS:
 - "competencia": mês/ano de referência da folha no formato AAAA-MM (ex.: junho de 2026 = "2026-06"). Use o mês de COMPETÊNCIA/REFERÊNCIA, não a data de pagamento.
 - "liquido": valor LÍQUIDO A RECEBER (o total que o colaborador recebe), como número decimal com ponto (ex.: 2345.67). Sem "R$", sem separador de milhar.
 - "empresa": razão social do empregador, se visível; senão "".
+- "salarioBase": o campo "Salário Base" do rodapé; "baseInss": o campo "Sal. Contr. INSS" (ou "Base INSS") do rodapé. 0 se não houver.
+- "eventos": TODAS as linhas da tabela de proventos/descontos, na ordem, UMA por linha: "codigo" (o código da rubrica, só os dígitos), "descricao" (o texto da rubrica, completo, ex.: "DESC. EMP. CRED. TRAB Nº 3192620783"), "referencia" (a coluna Referência, como texto, ex.: "20,00"), "vencimento" (valor da coluna Vencimentos/Proventos, número; 0 se vazia) e "desconto" (valor da coluna Descontos, número; 0 se vazia). Cada linha tem valor em UMA só das duas colunas. Se o recibo aparecer duplicado (1ª e 2ª via) na mesma página, leia SÓ a primeira via.
 - Copie exatamente o que está escrito; não invente. Se um campo não puder ser lido, use "" (texto) ou 0 (número).
 
 Retorne APENAS o JSON em uma única linha, sem markdown, sem comentários, sem quebras de linha.`;
@@ -32142,8 +32237,108 @@ Retorne APENAS o JSON em uma única linha, sem markdown, sem comentários, sem q
     cpf:_soDigitos(p.cpf||''),
     competencia:(p.competencia||'').trim(),
     liquido: (typeof p.liquido==='number')?p.liquido:(parseFloat(String(p.liquido||'0').replace(/\./g,'').replace(',','.'))||0),
-    empresa:(p.empresa||'').trim()
+    empresa:(p.empresa||'').trim(),
+    salarioBase:_ihNum(p.salarioBase), baseInss:_ihNum(p.baseInss),
+    // Linhas do holerite (rubricas do contador) — base do consignado/pensão e da conferência. #holerite-eventos
+    eventos:(Array.isArray(p.eventos)?p.eventos:[]).map(e=>({
+      codigo:String(e.codigo||'').replace(/\D/g,''), descricao:String(e.descricao||'').trim(),
+      referencia:String(e.referencia??'').trim(), vencimento:_ihNum(e.vencimento), desconto:_ihNum(e.desconto)
+    })).filter(e=>e.codigo||e.descricao)
   };
+}
+function _ihNum(v){ return (typeof v==='number')?v:(parseFloat(String(v||'0').replace(/\./g,'').replace(',','.'))||0); }
+// A leitura das linhas só vale se fechar com o líquido (Σ vencimentos − Σ descontos). Sem isso a IA
+// poderia inventar/perder uma linha e o consignado de alguém sairia errado na folha. #holerite-eventos
+function _ihEventosConferem(eventos, liquido){
+  if(!Array.isArray(eventos)||!eventos.length) return false;
+  const v=eventos.reduce((s,e)=>s+(+e.vencimento||0),0), d=eventos.reduce((s,e)=>s+(+e.desconto||0),0);
+  return Math.abs((v-d)-(+liquido||0))<=0.05;
+}
+
+// ── EVENTOS DO CONTADOR → KRONOS ─────────────────────────────────────────────────
+// Cada linha do holerite importado é classificada por CÓDIGO do contador. A tabela é
+// editável (Importar Holerites ▸ "Eventos do contador") e fica em empresa.contadorEventos;
+// código ainda não classificado cai na regra por descrição (abaixo). Só CONSIGNADO e
+// PENSÃO viram desconto na folha seguinte; o resto serve à conferência. #holerite-eventos
+const CONTADOR_EVENTO_CATS = {
+  consignado:'Empréstimo consignado (desconta na folha)',
+  consignado_estorno:'Estorno de provisão do consignado (ignorar)',
+  pensao:'Pensão alimentícia (desconta na folha)',
+  inss:'INSS', irrf:'IRRF', ignorar:'Outros (só conferência)'
+};
+const CONTADOR_EVENTOS_DEFAULT = {   // códigos do contador atual (holerites de nov/2026)
+  '218':'consignado','231':'consignado','235':'consignado','246':'consignado','252':'consignado',
+  '254':'consignado','260':'consignado','9750':'consignado','9755':'consignado_estorno',
+  '212':'pensao','998':'inss','812':'inss','821':'inss'
+};
+function _contadorEventoCat(codigo, descricao){
+  const mapa={...CONTADOR_EVENTOS_DEFAULT, ...((State.empresa&&State.empresa.contadorEventos)||{})};
+  const c=String(codigo||'').replace(/\D/g,'');
+  if(c && mapa[c]) return mapa[c];
+  const d=_ihNorm(descricao);
+  if(/estorno/.test(d) && /emprest|consig|cred trab/.test(d)) return 'consignado_estorno';
+  if(/emprest|consig|cred trab/.test(d)) return 'consignado';
+  if(/pensao/.test(d)) return 'pensao';
+  if(/^i ?n ?s ?s\b|^inss/.test(d)) return 'inss';
+  if(/irrf|imposto de renda/.test(d)) return 'irrf';
+  return 'ignorar';
+}
+// Holerite do contador que a folha (mes/ano) usa de referência: o da MESMA competência ou,
+// na falta, o mais recente ANTERIOR (as parcelas do consignado se repetem mês a mês).
+// Só holerite vinculado, não excluído e com as linhas conferidas contra o líquido.
+function _holeriteContadorRef(emp, mes, ano){
+  if(!emp) return null;
+  const alvo=`${ano}-${String(mes).padStart(2,'0')}`;
+  const cands=(State.holeritesImportados||[]).filter(h=>h && h.employeeId===emp.id && !h.excluido
+    && h.eventosConferem && Array.isArray(h.eventos) && h.competencia && h.competencia<=alvo);
+  if(!cands.length) return null;
+  cands.sort((x,y)=>(y.competencia||'').localeCompare(x.competencia||'') || String(y.importadoEm||'').localeCompare(String(x.importadoEm||'')));
+  const h=cands[0];
+  const out={ comp:h.competencia, holeriteId:h.id, consignado:0, consignadoItens:[], pensaoValor:0, pensaoPerc:0 };
+  h.eventos.forEach(e=>{
+    const cat=_contadorEventoCat(e.codigo, e.descricao);
+    if(cat==='consignado' && (+e.desconto||0)>0){ out.consignado+=+e.desconto; out.consignadoItens.push(e); }
+    if(cat==='pensao' && (+e.desconto||0)>0){
+      out.pensaoValor+=+e.desconto;
+      // "PENSÃO ... LIQUIDO" com referência 20,00 = 20% do líquido (bruto − INSS) — recalcula todo mês.
+      const ref=_ihNum(e.referencia);
+      if(/liq/.test(_ihNorm(e.descricao)) && ref>0 && ref<=100) out.pensaoPerc=ref;
+    }
+  });
+  out.consignado=+out.consignado.toFixed(2); out.pensaoValor=+out.pensaoValor.toFixed(2);
+  return out;
+}
+// Tela: códigos já vistos nos holerites importados + classificação editável.
+function renderEventosContador(){
+  const box=document.getElementById('ih-eventos-map'); if(!box) return;
+  const vistos={};
+  (State.holeritesImportados||[]).forEach(h=>(h&&Array.isArray(h.eventos)?h.eventos:[]).forEach(e=>{
+    const c=String(e.codigo||'').replace(/\D/g,''); if(!c) return;
+    const v=vistos[c]||(vistos[c]={desc:e.descricao||'',n:0}); v.n++;
+  }));
+  Object.keys(CONTADOR_EVENTOS_DEFAULT).forEach(c=>{ if(!vistos[c]) vistos[c]={desc:'',n:0}; });
+  const codigos=Object.keys(vistos).sort((x,y)=>(+x)-(+y));
+  const opts=cat=>Object.entries(CONTADOR_EVENTO_CATS).map(([k,l])=>`<option value="${k}"${k===cat?' selected':''}>${esc(l)}</option>`).join('');
+  box.innerHTML=`<div style="overflow-x:auto"><table class="data-table" style="font-size:12px"><thead><tr><th>Código</th><th>Descrição (último holerite)</th><th>Visto em</th><th>Classificação no Kronos</th></tr></thead><tbody>`+
+    codigos.map(c=>`<tr><td><strong>${esc(c)}</strong></td><td>${esc(vistos[c].desc||'—')}</td><td>${vistos[c].n} holerite(s)</td><td><select class="ev-cat" data-cod="${esc(c)}" style="padding:4px">${opts(_contadorEventoCat(c, vistos[c].desc))}</select></td></tr>`).join('')+
+    `</tbody></table></div>`;
+}
+async function salvarEventosContador(btn){
+  if(!_podeImportarHolerite()){ toast('Sem permissão.','error'); return; }
+  const orig=btn?btn.innerHTML:'';
+  if(btn){ btn.disabled=true; btn.innerHTML='⏳ Salvando... aguarde'; }   // trava ANTES do await (regra nº 1)
+  try{
+    const mapa={};
+    document.querySelectorAll('#ih-eventos-map .ev-cat').forEach(s=>{ mapa[s.dataset.cod]=s.value; });
+    await DB.saveDoc('configuracoes','empresa',{contadorEventos:mapa},true);
+    State.empresa={...(State.empresa||{}), contadorEventos:mapa};
+    try{ Auth.log('CONTADOR_EVENTOS_SAVE', null, `${Object.keys(mapa).length} código(s) classificados`); }catch(_){}
+    toast('✓ Classificação dos eventos do contador salva.','success');
+    if(btn){ btn.innerHTML='✓ Salvo'; setTimeout(()=>{ btn.disabled=false; btn.innerHTML=orig; },1500); }
+  }catch(e){
+    toast('Erro ao salvar: '+(e.message||e),'error');
+    if(btn){ btn.disabled=false; btn.innerHTML=orig; }
+  }
 }
 
 // Casa o holerite lido com um colaborador por 2 âncoras (nome + CPF).
@@ -32181,6 +32376,7 @@ async function onImportarHoleriteArquivos(event){
   const st=document.getElementById('ih-status');
   const loteId='lote_'+genId();
   let ok=0, pend=0, erro=0, totalPaginas=0, foraEscopo=0;
+  const _ihLoteRecs=[];
   const _setSt=(txt)=>{ if(st){ st.classList.remove('hidden'); st.innerHTML=txt; } };
   _setSt('<div class="spinner" style="display:inline-block;width:16px;height:16px;vertical-align:middle"></div> Preparando arquivos...');
   try{
@@ -32230,15 +32426,20 @@ async function onImportarHoleriteArquivos(event){
           // o que a IA leu (para conferência/pendência):
           iaNome:dados.nome, iaCpf:dados.cpf, iaEmpresa:dados.empresa,
           competencia:comp, liquido:dados.liquido||0,
+          salarioBase:dados.salarioBase||0, baseInss:dados.baseInss||0,
+          eventos:dados.eventos, eventosConferem:_ihEventosConferem(dados.eventos, dados.liquido),   // #holerite-eventos
           arquivoUrl:url, arquivoNome:u.arquivoNome, hashSha256:hash,
           matchConfianca:m.confianca, matchMotivo:m.motivo,
           importadoPor:(Auth.currentUser&&(Auth.currentUser.username||Auth.currentUser.id))||'—',
           importadoEm:new Date().toISOString()
         };
         await DB.save('holeritesImportados', _sanitizeForFirestore(rec));
+        _ihLoteRecs.push(rec);   // p/ a sentinela da tabela de INSS. #tabelas-sentinela
         if(m.emp){ ok++; if(!_ihNoEscopo(rec)) foraEscopo++; } else pend++;
       }catch(e){ console.error('holerite import', e); erro++; }
     }
+    try{ await _sentinelaTabelaInss(_ihLoteRecs); }catch(_){}   // #tabelas-sentinela
+    const _semLinhas=_ihLoteRecs.filter(r=>!r.eventosConferem).length;
     try{ Auth.log('HOLERITE_IMPORTADO_LOTE', null, `${totalPaginas} lido(s) · ${ok} vinculado(s) · ${pend} pendente(s)`); }catch(_){}
     // Quem tem escopo de posto não enxerga pendência nem colaborador de outro posto —
     // dizer isso na hora evita o "sumiu holerite". #importar-holerite
@@ -32246,7 +32447,7 @@ async function onImportarHoleriteArquivos(event){
     const avisoEscopo = _restrito && (pend||foraEscopo)
       ? `<div style="margin-top:6px;font-size:12px;color:#1E3A8A"><i class="fa-solid fa-user-shield"></i> ${pend?`<strong>${pend}</strong> em pendência de vínculo `:''}${pend&&foraEscopo?' e ':''}${foraEscopo?`<strong>${foraEscopo}</strong> de colaborador(es) de outro posto `:''}— não aparece(m) na sua lista; ficou(aram) com o gestor geral.</div>`
       : '';
-    _setSt(`<i class="fa-solid fa-circle-check" style="color:var(--success)"></i> Concluído: <strong>${ok}</strong> vinculado(s) automaticamente, <strong>${pend}</strong> em pendência${erro?`, <strong>${erro}</strong> não lido(s)`:''}.${avisoEscopo}`);
+    _setSt(`<i class="fa-solid fa-circle-check" style="color:var(--success)"></i> Concluído: <strong>${ok}</strong> vinculado(s) automaticamente, <strong>${pend}</strong> em pendência${erro?`, <strong>${erro}</strong> não lido(s)`:''}.${avisoEscopo}${_semLinhas?`<div style="margin-top:6px;font-size:12px;color:#B45309"><i class="fa-solid fa-triangle-exclamation"></i> Em <strong>${_semLinhas}</strong> holerite(s) as linhas lidas não fecharam com o líquido — consignado/pensão desses <strong>não</strong> entram na folha (confira o PDF).</div>`:''}`);
     toast(`${ok} vinculado(s), ${pend} pendente(s)${erro?`, ${erro} não lido(s)`:''}.`, pend||erro?'warning':'success');
   }catch(e){ console.error(e); _setSt(`<i class="fa-solid fa-triangle-exclamation" style="color:var(--danger)"></i> Erro: ${esc(e.message||e)}`); toast('Erro ao importar: '+(e.message||e),'error'); }
   finally{ const fi=document.getElementById('ih-arquivos'); if(fi) fi.value=''; renderImportaHolerite(); }
@@ -32627,6 +32828,7 @@ function _ihDatalistColaboradores(){
 
 function renderImportaHolerite(){
   const box=document.getElementById('ih-conteudo'); if(!box) return;
+  try{ renderEventosContador(); }catch(_){}   // #holerite-eventos
   // ESCOPO POR POSTO: usuário restrito vê só o que está vinculado a colaborador dos
   // postos dele; a caixa de pendências (holerite ainda sem dono) fica com quem não tem
   // restrição. Filtrar AQUI, na fonte, garante que as listas, os contadores e a seleção
@@ -33111,6 +33313,7 @@ const PARAM_LEGAL_DEFAULTS = {
   // DSR sobre adicional noturno (Súmula 60 TST) — mesma fórmula do DSR s/ HE. #dsr-noturno
   dsrNoturno: true, dsrNoturno12x36: true,
   dsrBaseMesCivil: true,   // divisor do DSR pelo mês civil (como o contador). #dsr-mes-civil
+  refNaoRendidaTributavel: true,   // ref. não rendida paga como HE 50% tributável + DSR (como o contador). #ref-nr-tributavel
   // Desconto do VR previsto na CCT (% sobre o VR do mês), cód. 209 do contador. 0 = desliga. #vr-desc-cct
   vrDescCctPerc: 20,
   avisoAtrasoPush: true, avisoAtrasoEmail: false,
@@ -36455,7 +36658,7 @@ ${diasTrabalhados===0?`<div style="padding:16px;background:#FFF8E1;border:1px so
     ${acumulo>0?`<tr><td class="fin-label">Acúmulo de Função (+20%)</td><td class="fin-value">${fmtMoney(acumulo)}</td></tr>`:''}
     ${insalubridade>0?`<tr><td class="fin-label">Insalubridade</td><td class="fin-value">${fmtMoney(insalubridade)}</td></tr>`:''}
     ${outrosProvF>0?`<tr><td class="fin-label">Outros Proventos</td><td class="fin-value">${fmtMoney(outrosProvF)}</td></tr>`:''}
-    ${refNaoRendidaValorF>0?`<tr><td class="fin-label">Refeição não rendida (hora + 50%) <small style="color:#1B5E20">— indenizatória</small></td><td class="fin-value">${fmtMoney(refNaoRendidaValorF)}</td></tr>`:''}
+    ${refNaoRendidaValorF>0?`<tr><td class="fin-label">${val('payroll-ref-trib')==='1'?'Horas extras 50% — intervalo suprimido <small style="color:#1565C0">— tributável</small>':'Refeição não rendida (hora + 50%) <small style="color:#1B5E20">— indenizatória</small>'}</td><td class="fin-value">${fmtMoney(refNaoRendidaValorF)}</td></tr>`:''}
     ${descontoAtraso>0?`<tr><td class="fin-label">Desconto Atraso — ${minutosAtraso} min atrasados</td><td class="fin-value" style="color:#c0392b">${fmtMoney(descontoAtraso)}</td></tr>`:''}
     ${descontoSaida>0?`<tr><td class="fin-label">Desconto Saídas — ${minutosSaida} min de saída no expediente</td><td class="fin-value" style="color:#c0392b">${fmtMoney(descontoSaida)}</td></tr>`:''}
     ${adiantamento>0?`<tr><td class="fin-label">Adiantamento${val('payroll-adiantamento-perc')==='manual'?'':` (${numVal('payroll-adiantamento-perc')||40}%)`}</td><td class="fin-value" style="color:#c0392b">${fmtMoney(adiantamento)}</td></tr>`:''}
@@ -36588,7 +36791,7 @@ function _buildFolhaHtmlFromRecord(emp, p){
   const _ftR=_rubricasFixasTotais(_fixasRec);
   // Na via totalBruto (registros novos), provTrib já está embutido em totalBrutoVal; soma só provNtrib.
   const totalLiquido    = totalBrutoVal>0
-    ? Math.max(0, totalBrutoVal+_ftR.provNtrib+refNaoRendidaValorR-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-vrDescCctR-_ftR.desc-adiantamento-descontoAtraso-descontoSaida-vtCoPart)
+    ? Math.max(0, totalBrutoVal+_ftR.provNtrib+(p.refNaoRendidaTrib?0:refNaoRendidaValorR)-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-vrDescCctR-_ftR.desc-adiantamento-descontoAtraso-descontoSaida-vtCoPart)
     : Math.max(0, remuneracao+heValor+heCorridoValor+dsrSobreHER+dsrNoturnoR+adNoturno+acumulo+insalubridade+_ftR.provTrib+_ftR.provNtrib+refNaoRendidaValorR-adiantamento-descontoAtraso-descontoSaida-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-vrDescCctR-_ftR.desc-vtCoPart);
   const _fixasProvRowsRec=_fixasRec.filter(f=>f.tipo==='P').map(f=>`<tr><td class="fin-label">${esc(f.descricao)}</td><td class="fin-value">${fmtMoney(f.valor)}</td></tr>`).join('');
   const _fixasDescRowsRec=_fixasRec.filter(f=>f.tipo==='D').map(f=>`<tr><td class="fin-label">${esc(f.descricao)}</td><td class="fin-value" style="color:#c0392b">(${fmtMoney(f.valor)})</td></tr>`).join('');
@@ -36888,7 +37091,7 @@ ${diasTrabalhados===0?`<div style="padding:16px;background:#FFF8E1;border:1px so
       ${acumulo>0?`<tr><td class="fin-label">Acúmulo de Função (+20%)</td><td class="fin-value">${fmtMoney(acumulo)}</td></tr>`:''}
       ${insalubridade>0?`<tr><td class="fin-label">Insalubridade</td><td class="fin-value">${fmtMoney(insalubridade)}</td></tr>`:''}
       ${outrosProvVal>0?`<tr><td class="fin-label">Outros Proventos</td><td class="fin-value">${fmtMoney(outrosProvVal)}</td></tr>`:''}
-      ${refNaoRendidaValorR>0?`<tr><td class="fin-label">Refeição não rendida (hora + 50%) <small style="color:#1B5E20">— indenizatória</small></td><td class="fin-value">${fmtMoney(refNaoRendidaValorR)}</td></tr>`:''}
+      ${refNaoRendidaValorR>0?`<tr><td class="fin-label">${p.refNaoRendidaTrib?'Horas extras 50% — intervalo suprimido <small style="color:#1565C0">— tributável</small>':'Refeição não rendida (hora + 50%) <small style="color:#1B5E20">— indenizatória</small>'}</td><td class="fin-value">${fmtMoney(refNaoRendidaValorR)}</td></tr>`:''}
       ${_fixasProvRowsRec}
     </table>
     <div style="font-size:9px;font-weight:700;color:#c0392b;text-transform:uppercase;margin:6px 0 3px">DESCONTOS</div>

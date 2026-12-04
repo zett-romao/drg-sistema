@@ -1,0 +1,28 @@
+{
+  "_leia": "Fonte das tabelas oficiais do Kronos. Ao abrir, o app aplica sozinho a vigência mais nova que já começou (se for mais nova que a salva) e guarda a anterior no histórico. Para a lei nova: ACRESCENTE um bloco com a vigência nova (não apague os antigos), commit + push. A edição manual em Configurações continua valendo e vence esta fonte na mesma vigência.",
+  "publicadoEm": "2026-12-04",
+  "tabelas": [
+    {
+      "vigencia": "2026-01",
+      "fonte": "INSS: Portaria Interministerial MPS/MF de jan/2026 (salário mínimo R$ 1.621,00) — faixas 1 e 2 conferidas em 10 holerites do contador (nov/2026). IRRF: tabela de mai/2025 + desconto simplificado + redução da Lei 15.270/2025.",
+      "valores": {
+        "ano": 2026,
+        "salarioMinimo": 1621.00,
+        "inssTeto": 8475.55,
+        "inss1Lim": 1621.00, "inss1Aliq": 7.5,
+        "inss2Lim": 2902.84, "inss2Aliq": 9,
+        "inss3Lim": 4354.27, "inss3Aliq": 12,
+        "inss4Lim": 8475.55, "inss4Aliq": 14,
+        "irrfDedDependente": 189.59,
+        "irrf1Lim": 2428.80,
+        "irrf2Lim": 2826.65, "irrf2Aliq": 7.5, "irrf2Ded": 182.16,
+        "irrf3Lim": 3751.05, "irrf3Aliq": 15, "irrf3Ded": 394.16,
+        "irrf4Lim": 4664.68, "irrf4Aliq": 22.5, "irrf4Ded": 675.49,
+        "irrf5Aliq": 27.5, "irrf5Ded": 908.73,
+        "irrfDescSimplificado": 607.20,
+        "irrfRedLim": 5000.00, "irrfRedTeto": 7350.00, "irrfRedMax": 312.89,
+        "irrfRedConst": 978.62, "irrfRedFator": 0.133145
+      }
+    }
+  ]
+}

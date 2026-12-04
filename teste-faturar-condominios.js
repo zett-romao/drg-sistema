@@ -11,8 +11,9 @@ const State = { postos: [
   { id: 'p2', razaoSocial: 'Cond. Beta', cep: '', endereco: '' } ] };
 const DB = { getDoc: async () => null };
 const fetch = async () => ({ json: async () => ({ ibge: '3505708' }) });
-const run = new Function('State', 'DB', 'fetch', codigo + '\nreturn { _fatMontar, _fatVencimento, _fatParam, FAT_PADRAO, setCfg: (c) => { _fatCfg = c; } };');
-const K = run(State, DB, fetch);
+const V = { Posto: 'Posto', Postos: 'Postos', posto: 'posto', postos: 'postos' };   // vocabulário do ramo (app.js #ramo-atividade)
+const run = new Function('State', 'DB', 'fetch', 'V', codigo + '\nreturn { _fatMontar, _fatVencimento, _fatParam, FAT_PADRAO, setCfg: (c) => { _fatCfg = c; } };');
+const K = run(State, DB, fetch, V);
 (async () => {
   K.setCfg(Object.assign({}, K.FAT_PADRAO, { codServico: '170500000', nbs: '123456789', indOp: '654321', cClassTrib: '200001', cst: '200', retencoes: { inss: 11, irrf: 0, pis: 0, cofins: 0, csll: 0 } }));
   checa(K._fatVencimento('2026-10', { vencimentoMes: 'seguinte', diaVencimento: 10 }) === '2026-11-10', 'vencimento: dia 10 do mês seguinte');

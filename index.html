@@ -1715,8 +1715,8 @@
       <section id="section-clientesdr" class="section">
         <div class="page-header">
           <div>
-            <h2><i class="fa-solid fa-building-user" style="color:#2e7d32"></i> Clientes D.R. Global</h2>
-            <p>Condomínios atendidos pela D.R. Global — contratos de serviço e faturamento (NFS-e, nota de débito e boleto com Pix)</p>
+            <h2 id="clientesdr-titulo"><i class="fa-solid fa-building-user" style="color:#2e7d32"></i> <span>Clientes D.R. Global</span></h2>
+            <p id="clientesdr-sub">Condomínios atendidos pela D.R. Global — contratos de serviço e faturamento (NFS-e, nota de débito e boleto com Pix)</p>
           </div>
         </div>
         <div class="contrato-tabs" style="margin-bottom:0">
@@ -3303,19 +3303,27 @@
           <div class="card-body">
             <div class="form-group">
               <label>Nome Fantasia / Nome de Exibição</label>
-              <input type="text" id="cfg-nome-empresa" placeholder="Ex: D.R. Global Gestão de Condomínios e BPO">
+              <input type="text" id="cfg-nome-empresa" placeholder="Ex: Empresa Exemplo">
             </div>
             <div class="form-group">
               <label>Razão Social <span style="font-size:11px;color:#888">(nome jurídico — usado no TRCT e documentos legais)</span></label>
-              <input type="text" id="cfg-razao-social" placeholder="Ex: D.R. Global - Gestão de Condomínios, Imóveis... Ltda">
+              <input type="text" id="cfg-razao-social" placeholder="Ex: Empresa Exemplo Comércio e Serviços Ltda">
             </div>
             <div class="form-group">
               <label>CNPJ</label>
-              <input type="text" id="cfg-cnpj" placeholder="Ex: 49.698.112/0001-57">
+              <input type="text" id="cfg-cnpj" placeholder="00.000.000/0000-00">
             </div>
             <div class="form-group">
-              <label>Descrição / Ramo de Atividade</label>
-              <input type="text" id="cfg-descricao" placeholder="Ex: Gestão de Portaria e Segurança">
+              <label>Ramo de atividade <span style="font-size:11px;color:#888">(ajusta os nomes das telas, os setores e os exemplos de cargo)</span></label>
+              <select id="cfg-ramo"></select>
+            </div>
+            <div class="form-group">
+              <label>Setores da empresa <span style="font-size:11px;color:#888">(um por linha; em branco = os sugeridos para o ramo)</span></label>
+              <textarea id="cfg-setores" rows="4" placeholder="Ex.:&#10;Vendas&#10;Caixa&#10;Estoque"></textarea>
+            </div>
+            <div class="form-group">
+              <label>Descrição da atividade</label>
+              <input type="text" id="cfg-descricao" placeholder="Ex: Comércio de materiais de construção">
             </div>
             <div class="form-group">
               <label>CNAE / Código de atividade</label>
@@ -4244,7 +4252,7 @@
             </select>
           </div>
           <div class="form-group form-group-2">
-            <label><i class="fa-solid fa-building" style="color:var(--primary)"></i> Posto de Trabalho / Local</label>
+            <label><i class="fa-solid fa-building" style="color:var(--primary)"></i> Posto de Trabalho</label>
             <select id="emp-posto">
               <option value="">— Selecione o posto —</option>
             </select>
@@ -6092,7 +6100,7 @@
         <div style="font-weight:700;margin-bottom:8px" id="esc-mod-form-titulo">Novo modelo de escala</div>
         <div class="form-group">
           <label>Nome do modelo</label>
-          <input type="text" id="esc-mod-nome" placeholder="Ex.: Cliente Tal — Portaria 5x1">
+          <input type="text" id="esc-mod-nome" placeholder="Ex.: Matriz — Comercial 5x2">
         </div>
         <div class="form-row">
           <div class="form-group">
@@ -6889,7 +6897,7 @@
       <input type="hidden" id="posto-id">
       <div class="form-group">
         <label>Razão Social <span class="required">*</span></label>
-        <input type="text" id="posto-razao" placeholder="Nome da empresa/condomínio">
+        <input type="text" id="posto-razao" placeholder="Nome do posto (unidade, loja, filial ou cliente)">
       </div>
       <div class="form-group">
         <label>CNPJ <span style="font-size:11px;color:var(--text-muted);font-weight:400">— opcional · preenche os campos automaticamente ao digitar</span></label>
@@ -8614,7 +8622,7 @@
 </script>
 
   <script src="folha-merge.js?v=20261130c"></script>
-  <script src="app.js?v=20261204h-abater-folha"></script>
+  <script src="app.js?v=20261204i-ramo"></script>
   <script src="contabil.js?v=20261204d-kc-menu"></script>
 </body>
 </html>

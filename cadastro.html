@@ -180,7 +180,7 @@
 
       <div class="form-group">
         <label>Nome da empresa *</label>
-        <input type="text" id="c-nome" placeholder="Ex: Condomínio Alfa">
+        <input type="text" id="c-nome" placeholder="Ex: Empresa Exemplo Ltda">
       </div>
 
       <div class="form-row">
@@ -189,12 +189,17 @@
           <input type="text" id="c-cnpj" placeholder="00.000.000/0000-00" maxlength="18" oninput="mascaraCNPJ(this)">
         </div>
         <div class="form-group">
-          <label>Tipo</label>
+          <label>Ramo de atividade</label>
+          <!-- O rótulo vai para empresa.descricao e o app deduz o ramo dele (RAMOS em app.js — manter os textos iguais). #ramo-atividade -->
           <select id="c-tipo">
-            <option value="Portaria">Portaria</option>
-            <option value="Condomínio">Condomínio</option>
-            <option value="Imobiliária">Imobiliária</option>
-            <option value="Outros">Outros</option>
+            <option value="Comércio e varejo">Comércio e varejo</option>
+            <option value="Serviços e escritórios">Serviços e escritórios</option>
+            <option value="Indústria">Indústria</option>
+            <option value="Saúde, clínicas e laboratórios">Saúde, clínicas e laboratórios</option>
+            <option value="Bares, restaurantes e alimentação">Bares, restaurantes e alimentação</option>
+            <option value="Facilities, portaria, limpeza e terceirização">Facilities, portaria, limpeza e terceirização</option>
+            <option value="Condomínio (empregador direto)">Condomínio (empregador direto)</option>
+            <option value="Outro ramo">Outro ramo</option>
           </select>
         </div>
       </div>

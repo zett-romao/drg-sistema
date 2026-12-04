@@ -16,6 +16,135 @@ try{ window.__APP_BOOTED = true; }catch(_){}
 const APP_VERSION = 'DRG-Kronos 3.0';
 
 // ============================================
+// RAMO DE ATIVIDADE — Kronos genérico (04/12/2026)
+// ============================================
+// Dono: "quero o kronos otimizado para atender todos os tipos de empresas, não somente portaria".
+// O ramo (Configurações › Dados da Empresa) decide o VOCABULÁRIO das telas (Posto × Local), os setores
+// sugeridos, os exemplos de cargo e os módulos próprios de prestadora (clientes/contratos/faturamento).
+// Só muda TEXTO e lista sugerida: dado gravado (emp.posto, emp.setor, coleção postos) não muda de nome.
+// A raiz (D.R. Global) sem ramo gravado continua "prestadora" — igual a antes. Licença nova nasce "servicos".
+// Todo texto de tela com Posto/Postos/posto/postos em app.js usa V.* (ver tools/vocab-app.js). #ramo-atividade
+const RAMOS = {
+  prestadora: { label:'Facilities, portaria, limpeza e terceirização', voc:'posto', clientes:true,
+    setores:['Portaria','Limpeza','Manutenção','Zeladoria','Administrativo','Outros'],
+    cargosEx:'Porteiro, Vigia, Zelador, Auxiliar de Limpeza' },
+  comercio:   { label:'Comércio e varejo', voc:'local',
+    setores:['Vendas','Caixa','Estoque','Atendimento','Administrativo','Gerência','Outros'],
+    cargosEx:'Vendedor, Operador de Caixa, Repositor, Gerente de Loja' },
+  servicos:   { label:'Serviços e escritórios', voc:'local',
+    setores:['Administrativo','Financeiro','Comercial','Atendimento','Operacional','Recursos Humanos','TI','Outros'],
+    cargosEx:'Assistente Administrativo, Recepcionista, Analista, Auxiliar' },
+  industria:  { label:'Indústria', voc:'local',
+    setores:['Produção','Manutenção','Qualidade','Logística','Almoxarifado','Administrativo','Outros'],
+    cargosEx:'Operador de Produção, Mecânico, Almoxarife, Auxiliar de Produção' },
+  saude:      { label:'Saúde, clínicas e laboratórios', voc:'local',
+    setores:['Enfermagem','Recepção','Atendimento','Higienização','Administrativo','Outros'],
+    cargosEx:'Técnico de Enfermagem, Enfermeiro, Recepcionista, Auxiliar de Higienização' },
+  alimentacao:{ label:'Bares, restaurantes e alimentação', voc:'local',
+    setores:['Cozinha','Salão','Caixa','Entrega','Limpeza','Administrativo','Outros'],
+    cargosEx:'Cozinheiro, Auxiliar de Cozinha, Garçom, Atendente' },
+  condominio: { label:'Condomínio (empregador direto)', voc:'local',
+    setores:['Portaria','Limpeza','Manutenção','Zeladoria','Administrativo','Outros'],
+    cargosEx:'Porteiro, Zelador, Faxineiro, Folguista' },
+  outro:      { label:'Outro ramo', voc:'local',
+    setores:['Administrativo','Operacional','Comercial','Outros'],
+    cargosEx:'Assistente, Auxiliar, Analista, Encarregado' },
+};
+const _VOCS = {
+  posto: { Posto:'Posto', Postos:'Postos', posto:'posto', postos:'postos' },
+  local: { Posto:'Local', Postos:'Locais', posto:'local', postos:'locais' },
+};
+// Ramo vigente: o gravado na empresa; sem ele, o último visto neste aparelho; sem isso, a raiz é
+// prestadora e a licença (tenant) é serviços. Lê o cache porque textos montados no carregamento do
+// app.js rodam antes de a configuração chegar do banco.
+function _ramo(){
+  try{ const r=(typeof State!=='undefined' && State.empresa && State.empresa.ramo); if(r && RAMOS[r]) return r; }catch(_){}
+  // Licença criada pelo cadastro público: o Worker grava o "Tipo" escolhido em empresa.descricao
+  // (o rótulo do ramo; licenças antigas: Portaria/Condomínio/Imobiliária).
+  try{ const d=String((State.empresa && State.empresa.descricao)||'').trim();
+    const porRotulo=Object.keys(RAMOS).find(k=>RAMOS[k].label===d); if(porRotulo) return porRotulo;
+    const antigo={ 'Portaria':'prestadora', 'Condomínio':'condominio', 'Imobiliária':'servicos', 'Corretor':'servicos' }[d]; if(antigo) return antigo; }catch(_){}
+  // O cache só vale ANTES de a configuração chegar: depois dela, empresa sem ramo é raiz=prestadora / licença=serviços
+  // (senão um aparelho usado por outra empresa contaminaria a D.R. Global).
+  let carregada=false; try{ carregada=!!State._empresaCarregada; }catch(_){ /* State ainda não existe (carregamento do app.js) */ }
+  try{ if(!carregada){ const c=localStorage.getItem('kronos_ramo'); if(c && RAMOS[c]) return c; } }catch(_){}
+  try{ if(typeof DB!=='undefined' && DB.tenantId) return 'servicos'; }catch(_){}
+  return 'prestadora';
+}
+function _ramoInfo(){ return RAMOS[_ramo()] || RAMOS.prestadora; }
+const V = {
+  get Posto(){  return _VOCS[_ramoInfo().voc].Posto;  },
+  get Postos(){ return _VOCS[_ramoInfo().voc].Postos; },
+  get posto(){  return _VOCS[_ramoInfo().voc].posto;  },
+  get postos(){ return _VOCS[_ramoInfo().voc].postos; },
+};
+// Textos ESTÁTICOS do index.html: guardados como estavam no carregamento (só HTML fixo, nenhum dado
+// de cliente ainda — "Posto Ipiranga" cadastrado como local nunca é traduzido) e reescritos pelo ramo.
+const _VOC_RE = /(^|[^\wÀ-ÿ-])(Postos|Posto|postos|posto)(?![\wÀ-ÿ-])/g;
+let _vocNos = null;
+function _vocColetar(){
+  _vocNos = [];
+  try{
+    const w=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode:n=>{
+      const p=n.parentNode; if(!p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName)) return NodeFilter.FILTER_REJECT;
+      _VOC_RE.lastIndex=0; return _VOC_RE.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; }});
+    for(let n=w.nextNode(); n; n=w.nextNode()) _vocNos.push({ n, orig:n.nodeValue });
+    document.querySelectorAll('[placeholder],[title]').forEach(el=>{
+      ['placeholder','title'].forEach(a=>{ const v=el.getAttribute(a); _VOC_RE.lastIndex=0;
+        if(v && _VOC_RE.test(v)) _vocNos.push({ el, a, orig:v }); });
+    });
+  }catch(_){}
+}
+// Coleta no DOMContentLoaded — antes de qualquer tela ser desenhada com dados (este listener é
+// registrado antes do init()).
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', ()=>{ if(!_vocNos) _vocColetar(); });
+else _vocColetar();
+function _vocTraduzir(s){ return s.replace(_VOC_RE, (m, pre, w)=> pre + V[w]); }
+function _aplicarRamo(){
+  const r=_ramo(), info=_ramoInfo();
+  try{ if(State.empresa) localStorage.setItem('kronos_ramo', r); }catch(_){}
+  if(!_vocNos) _vocColetar();
+  _vocNos.forEach(x=>{ const t=_vocTraduzir(x.orig); if(x.n){ if(x.n.nodeValue!==t) x.n.nodeValue=t; } else if(x.el.getAttribute(x.a)!==t) x.el.setAttribute(x.a, t); });
+  const cargo=document.getElementById('emp-cargo'); if(cargo) cargo.placeholder='Ex.: '+info.cargosEx;
+  ['transf-cargo'].forEach(id=>{ const el=document.getElementById(id); if(el) el.placeholder='Ex: '+info.cargosEx.split(', ').slice(0,2).join(', ')+'...'; });
+  _aplicarSetores();
+  // Clientes/contratos/faturamento é coisa de PRESTADORA de serviço (a D.R. Global fatura os condomínios).
+  // Nas licenças chama-se "Clientes e Contratos"; some do menu dos outros ramos.
+  try{
+    const li=document.getElementById('nav-clientesdr-li');
+    if(li && !info.clientes) li.classList.add('hidden');
+    const sp=document.querySelector('#nav-clientesdr span');
+    if(sp && DB.tenantId) sp.textContent='Clientes e Contratos';
+    if(DB.tenantId){
+      const ti=document.querySelector('#clientesdr-titulo span'); if(ti) ti.textContent='Clientes e Contratos';
+      const su=document.getElementById('clientesdr-sub'); if(su) su.textContent='Clientes atendidos pela empresa — contratos de serviço e faturamento (NFS-e, nota de débito e boleto com Pix)';
+    }
+  }catch(_){}
+  document.body && document.body.setAttribute('data-ramo', r);
+}
+// Setores: a lista da empresa (Configurações) ou a do ramo, mais todo setor já gravado em algum
+// colaborador — setor antigo nunca some do cadastro nem do filtro.
+function _setoresLista(){
+  const cfg=(State.empresa && Array.isArray(State.empresa.setores) && State.empresa.setores.length) ? State.empresa.setores : _ramoInfo().setores;
+  const usados=(State.employees||[]).map(e=>e && e.setor).filter(Boolean);
+  const out=[]; [...cfg, ...usados].forEach(s=>{ s=String(s).trim(); if(s && !out.includes(s)) out.push(s); });
+  const i=out.indexOf('Outros'); if(i>=0 && i<out.length-1){ out.splice(i,1); out.push('Outros'); }
+  return out;
+}
+function _aplicarSetores(){
+  const lista=_setoresLista();
+  const opt=s=>`<option value="${String(s).replace(/"/g,'&quot;')}">${String(s).replace(/</g,'&lt;')}</option>`;
+  [['emp-setor','<option value="">— Selecione —</option>'], ['report-cad-setor','<option value="all">Todos</option>'], ['report-setor-val','']]
+    .forEach(([id, primeiro])=>{
+      const sel=document.getElementById(id); if(!sel) return;
+      const atual=sel.value;
+      sel.innerHTML=primeiro + lista.map(opt).join('');
+      if(atual && !lista.includes(atual) && atual!=='all') sel.insertAdjacentHTML('beforeend', opt(atual));
+      if(atual) sel.value=atual;
+    });
+}
+
+// ============================================
 // ASAAS — URL do Worker proxy (Cloudflare)
 // ============================================
 const ASAAS_WORKER = 'https://drg-asaas.zett-romao.workers.dev';
@@ -415,6 +544,7 @@ async function loadEmpresaConfig(){
     if(data){
       State.empresa = { ...EMPRESA_DEFAULTS, ...data };
     }
+    State._empresaCarregada = true;   // daqui em diante o ramo vem da configuração, não do cache. #ramo-atividade
   } catch(e){ /* sem dados — usa defaults */ }
   try{ aplicarParametrosLegais(); }catch(_){}   // reaplica tolerâncias dos parâmetros legais. #param-legal
   applyEmpresaConfig();
@@ -564,6 +694,7 @@ async function saveParametrosLegais(){
 
 function applyEmpresaConfig(){
   const e = State.empresa;
+  try{ _aplicarRamo(); }catch(err){ console.warn('[ramo]', err); }   // #ramo-atividade
   const nome    = e.nomeEmpresa || EMPRESA_DEFAULTS.nomeEmpresa;
   const logo    = e.logoUrl     || 'logo.png';
   const subdesc = e.subdesc     || EMPRESA_DEFAULTS.subdesc;
@@ -664,6 +795,8 @@ async function saveEmpresaConfig(){
     razaoSocial:       val('cfg-razao-social').trim(),
     cnpj:              val('cfg-cnpj').trim(),
     descricao:         val('cfg-descricao').trim(),
+    ramo:              RAMOS[val('cfg-ramo')] ? val('cfg-ramo') : _ramo(),   // #ramo-atividade
+    setores:           val('cfg-setores').split(String.fromCharCode(10)).map(s=>s.trim()).filter(Boolean),
     logoUrl:           val('cfg-logo-url').trim(),
     subdesc:           val('cfg-subdesc').trim(),
     modoContabilidade: val('cfg-modo-contabilidade') || 'ambas',
@@ -680,12 +813,19 @@ async function saveEmpresaConfig(){
     email:             val('cfg-email').trim(),
     updatedAt:         new Date().toISOString()
   };
+  const _ramoAntes=_ramo();
   try {
     await DB.saveDoc('configuracoes','empresa',dados,true);
     // preserva campos gravados fora deste form (contCodigos/contNoturnoReduzida da planilha contábil etc.). #planilha-contador
     State.empresa = { ...EMPRESA_DEFAULTS, ...(State.empresa||{}), ...dados };
     applyEmpresaConfig();
     _applyModoBanners(dados.modoContabilidade||'ambas');
+    if(dados.ramo!==_ramoAntes){
+      // menus e relatórios montados no carregamento só pegam o vocabulário novo ao recarregar. #ramo-atividade
+      toast('✓ Configurações salvas — ramo: '+RAMOS[dados.ramo].label+'. Recarregando as telas...','success');
+      setTimeout(()=>location.reload(), 1500);
+      return;
+    }
     toast('Configurações salvas com sucesso!','success');
   } catch(e){
     toast('Erro ao salvar configurações: ' + e.message,'error');
@@ -694,6 +834,9 @@ async function saveEmpresaConfig(){
 
 function renderConfiguracoes(){
   const e = State.empresa;
+  const _sr=document.getElementById('cfg-ramo');   // #ramo-atividade
+  if(_sr){ _sr.innerHTML=Object.keys(RAMOS).map(k=>`<option value="${k}">${esc(RAMOS[k].label)}</option>`).join(''); _sr.value=_ramo(); }
+  setVal('cfg-setores', (Array.isArray(e.setores)?e.setores:[]).join(String.fromCharCode(10)));
   setVal('cfg-nome-empresa',       e.nomeEmpresa||'');
   setVal('cfg-razao-social',       e.razaoSocial||'');
   setVal('cfg-cnpj',               e.cnpj||'');
@@ -1162,7 +1305,7 @@ async function renderPainelRecursos(){
       ${box('Contratos', conta(State.contratos), '', '#1565C0')}
       ${box('Rescisões', conta(State.rescisoes), '', '#1565C0')}
       ${box('Solic. de pagamento', conta(State.solicitacoes), '', '#1565C0')}
-      ${box('Postos de trabalho', conta(State.postos), '', '#1565C0')}
+      ${box((V.Postos+' de trabalho'), conta(State.postos), '', '#1565C0')}
     </div>
     <div style="font-weight:700;font-size:13px;color:#1E293B;margin-bottom:6px"><i class="fa-solid fa-paperclip" style="color:#0F766E"></i> Arquivos enviados</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1786,7 +1929,7 @@ function showSection(name){
   applyNavGroupsState(name);
   const titles={dashboard:'Dashboard',employees:'Colaboradores',payroll:'Folha de Ponto',escalas:'Escalas',
                 pagamentos:'Pagamentos',beneficios:'Benefícios',recibos:'Recibos Enviados',adiantamentos:'Adiantamentos',aprovacoes:'Aprovações de Pagamentos',dossie:'Dossiê de Pagamentos',decimoterceiro:'13º Salário',ferias:'Férias',rescisao:'Rescisões',
-                contabilidade:'Contabilidade',banco:'Banco de Dados',users:'Usuários & Acessos',postos:'Postos de Trabalho',rubricas:'Rubricas',contratos:'Administração do Kronos',clientesdr:'Clientes D.R. Global',comunicacao:'Comunicação',autorizacoes:'Autorizações de Ponto',monitorfaltas:'Monitor de Faltas',estoque:'Estoque / EPIs',documentos:'Documentos do Colaborador',docsempresa:'Documentos da Empresa',configuracoes:'Configurações',lgpd:'Conformidade LGPD',relatorios:'Relatórios'};
+                contabilidade:'Contabilidade',banco:'Banco de Dados',users:'Usuários & Acessos',postos:(V.Postos+' de Trabalho'),rubricas:'Rubricas',contratos:'Administração do Kronos',clientesdr:(DB.tenantId?'Clientes e Contratos':'Clientes D.R. Global'),comunicacao:'Comunicação',autorizacoes:'Autorizações de Ponto',monitorfaltas:'Monitor de Faltas',estoque:'Estoque / EPIs',documentos:'Documentos do Colaborador',docsempresa:'Documentos da Empresa',configuracoes:'Configurações',lgpd:'Conformidade LGPD',relatorios:'Relatórios'};
   document.getElementById('topbar-title').textContent=titles[name]||name;
   const _secAnterior=State.currentSection;
   State.currentSection=name;
@@ -2499,7 +2642,7 @@ function applyUserSession(user){
   if(contratosLi) contratosLi.classList.add('hidden');
   // 🏢 atalhos diretos (dono: "não sei onde esta gestão de clientes ... colocar em um local mais fácil")
   const cliDrLi=document.getElementById('nav-clientesdr-li');   // 🏢 condomínios da D.R. Global (≠ clientes do Kronos)
-  if(cliDrLi) cliDrLi.classList.toggle('hidden', !mods.contratos);
+  if(cliDrLi) cliDrLi.classList.toggle('hidden', !mods.contratos || !_ramoInfo().clientes);   // só prestadora de serviço tem clientes/contratos. #ramo-atividade
   const estoqueLi=document.getElementById('nav-estoque-li');
   if(estoqueLi) estoqueLi.classList.toggle('hidden', !mods.estoque);
   const relLi=document.getElementById('nav-relatorios-li');
@@ -2782,7 +2925,7 @@ function _renderUsrPostosCheckboxes(selecionados){
   if(!box) return;
   const postos=(State.postos||[]).slice().sort((a,b)=>(a.razaoSocial||'').localeCompare(b.razaoSocial||''));
   if(postos.length===0){
-    box.innerHTML='<div style="color:var(--text-muted);font-size:12px;grid-column:1/-1;padding:4px">Nenhum posto cadastrado. Cadastre os postos primeiro em "Postos de Trabalho".</div>';
+    box.innerHTML=('<div style="color:var(--text-muted);font-size:12px;grid-column:1/-1;padding:4px">Nenhum '+V.posto+' cadastrado. Cadastre os '+V.postos+' primeiro em "'+V.Postos+' de Trabalho".</div>');
     return;
   }
   const sel=new Set(selecionados||[]);
@@ -4084,7 +4227,7 @@ function _colabSecoesHtml(emp, extra){
     ${linha('Admissão', emp.dataAdmissao?formatDateBr(emp.dataAdmissao):'')}
     ${emp.dataDemissao?linha('Demissão', formatDateBr(emp.dataDemissao)):''}
     ${linha('Cargo / função', emp.cargo||emp.funcao)}
-    ${linha('Posto atual', emp.posto)}
+    ${linha((V.Posto+' atual'), emp.posto)}
     ${linha('Escala atual', (typeof escalaLabel==='function'?escalaLabel(emp.escala||''):emp.escala))}
     ${linha('Salário base', emp.salarioBase!=null?fmtMoney(emp.salarioBase):'')}
     ${linha('Situação', (emp.status||'ativo'))}
@@ -4099,8 +4242,8 @@ function _colabSecoesHtml(emp, extra){
   </tbody></table>`;
   // 2) Linha do tempo de lotação
   const hl=(emp.historicoLotacao||[]).slice().sort((a,b)=>(a.dataInicio||'').localeCompare(b.dataInicio||''));
-  S.lotacao=hl.length?`<h2>Linha do tempo — postos, funções, escalas e salários</h2>
-    <table><thead><tr><th>A partir de</th><th>Posto</th><th>Função</th><th>Escala</th><th>Turno</th><th>Horário</th><th class="r">Salário</th><th>Adicionais</th><th>Benefícios (VT·VR·VA)</th></tr></thead><tbody>
+  S.lotacao=hl.length?`<h2>Linha do tempo — ${V.postos}, funções, escalas e salários</h2>
+    <table><thead><tr><th>A partir de</th><th>${V.Posto}</th><th>Função</th><th>Escala</th><th>Turno</th><th>Horário</th><th class="r">Salário</th><th>Adicionais</th><th>Benefícios (VT·VR·VA)</th></tr></thead><tbody>
     ${hl.map(h=>{ const adic=[h.insalubridade?`Insal. ${h.insalubridade}%`:'',h.acumuloFuncao?'Acúmulo +20%':''].filter(Boolean).join(' · ')||'—';
       const _bn=v=>(v!=null&&v!==''&&!isNaN(parseFloat(v)))?fmtMoney(v):'—';
       return `<tr><td style="white-space:nowrap">${formatDateBr(h.dataInicio)}</td><td>${_relEsc(h.posto)||'—'}</td><td>${_relEsc(h.cargo)||'—'}</td>
@@ -4108,7 +4251,7 @@ function _colabSecoesHtml(emp, extra){
         <td style="white-space:nowrap">${h.horarioEntrada||'—'}–${h.horarioSaida||'—'}</td>
         <td class="r">${fmtMoney(h.salarioBase||0)}</td><td style="font-size:10px">${_relEsc(adic)}</td>
         <td style="font-size:10px;white-space:nowrap">VT ${_bn(h.valorDiarioVt)} · VR ${_bn(h.valorDiarioVr)} · VA ${_bn(h.valorMensalVa)}</td></tr>`;
-    }).join('')}</tbody></table>`:'<h2>Linha do tempo — postos, funções, escalas e salários</h2><p class="muted">Sem transferências registradas (mantém a lotação de admissão).</p>';
+    }).join('')}</tbody></table>`:('<h2>Linha do tempo — '+V.postos+', funções, escalas e salários</h2><p class="muted">Sem transferências registradas (mantém a lotação de admissão).</p>');
   // 3) Períodos de mudança de escala
   const pe=(emp.historicoEscalas||[]).slice().sort((a,b)=>(a.de||'').localeCompare(b.de||''));
   S.escalas=pe.length?`<h2>Períodos de mudança de escala/horário</h2>
@@ -4237,7 +4380,7 @@ function _prontuarioHoleritesHtml(emp){
 // Catálogo das seções do prontuário (ordem = ordem no PDF). `grupo` separa dados x documentos.
 const PRONTUARIO_SECOES = [
   { key:'ficha',        lbl:'Ficha cadastral + conta bancária',                   grupo:'dados' },
-  { key:'lotacao',      lbl:'Linha do tempo — postos, funções, escalas, salários', grupo:'dados' },
+  { key:'lotacao',      lbl:('Linha do tempo — '+V.postos+', funções, escalas, salários'), grupo:'dados' },
   { key:'escalas',      lbl:'Períodos de mudança de escala/horário',              grupo:'dados' },
   { key:'avulsos',      lbl:'Folgas, dias avulsos, trocas e coberturas',          grupo:'dados' },
   { key:'ferias',       lbl:'Férias',                                             grupo:'dados' },
@@ -4802,9 +4945,9 @@ const LOG_TYPES={
   PAYROLL_CREATED:     {label:'Folha cadastrada',     cls:'ev-payroll',    icon:'fa-file-invoice-dollar'},
   PAYROLL_UPDATED:     {label:'Folha atualizada',     cls:'ev-payroll',    icon:'fa-file-pen'},
   PAYROLL_DELETED:     {label:'Folha excluída',       cls:'ev-payroll',    icon:'fa-file-circle-minus'},
-  POSTO_CREATED:       {label:'Posto cadastrado',     cls:'ev-posto',      icon:'fa-building-circle-check'},
-  POSTO_UPDATED:       {label:'Posto editado',        cls:'ev-posto',      icon:'fa-building-circle-arrow-right'},
-  POSTO_DELETED:       {label:'Posto excluído',       cls:'ev-posto',      icon:'fa-building-circle-xmark'},
+  POSTO_CREATED:       {label:(V.Posto+' cadastrado'),     cls:'ev-posto',      icon:'fa-building-circle-check'},
+  POSTO_UPDATED:       {label:(V.Posto+' editado'),        cls:'ev-posto',      icon:'fa-building-circle-arrow-right'},
+  POSTO_DELETED:       {label:(V.Posto+' excluído'),       cls:'ev-posto',      icon:'fa-building-circle-xmark'},
   CONTRATO_CREATED:    {label:'Contrato cadastrado',  cls:'ev-contrato',   icon:'fa-file-signature'},
   CONTRATO_UPDATED:    {label:'Contrato editado',     cls:'ev-contrato',   icon:'fa-file-pen'},
   CONTRATO_DELETED:    {label:'Contrato excluído',    cls:'ev-contrato',   icon:'fa-file-circle-minus'},
@@ -5589,10 +5732,10 @@ function renderDashboard(){
   catalogo.push({key:'inativos', html:_statCard({label:'Colaboradores inativos', value:inativos, icon:'fa-user-slash',
     accent:'#9E9E9E', iconBg:'#F5F5F5', iconColor:'#757575',
     onclick:"showSection('employees');setEmployeeFilter('inativo')", title:'Ver colaboradores inativos'})});
-  catalogo.push({key:'postos', html:_statCard({label:'Postos de trabalho', value:totalPostos, icon:'fa-building',
+  catalogo.push({key:'postos', html:_statCard({label:(V.Postos+' de trabalho'), value:totalPostos, icon:'fa-building',
     accent:'#1565C0', iconBg:'#E3F2FD', iconColor:'#1565C0', valueColor:'#1565C0',
     sub: postosInativos>0 ? `${postosInativos} inativo(s)` : '',
-    onclick:"showSection('postos')", title:'Ver postos de trabalho'})});
+    onclick:"showSection('postos')", title:('Ver '+V.postos+' de trabalho')})});
   catalogo.push({key:'heRevisao', auto:true, temDados:heRevisaoEmps>0, html:_statCard({label:'Pendentes de revisar HE', value:heRevisaoEmps, icon:'fa-magnifying-glass',
     accent:'#E65100', iconBg:'#FFF3E0', iconColor:'#E65100', valueColor:heRevisaoEmps>0?'#E65100':'#94a3b8',
     sub: heRevisaoEmps>0
@@ -7179,7 +7322,7 @@ function renderDecimoTerceiro(){
     const recOcultos=Object.keys(recMap).filter(id=>!mostrados.has(id)).length;
     const partes=[];
     if(inat) partes.push(`${inat} inativo${inat>1?'s':''} (desligado — 13º vai na rescisão)`);
-    if(foraEsc>0) partes.push(`${foraEsc} de postos fora do seu acesso`);
+    if(foraEsc>0) partes.push(`${foraEsc} de ${V.postos} fora do seu acesso`);
     cont.innerHTML=`<strong>${emps.length}</strong> colaborador${emps.length!==1?'es':''} na lista`
       +(afast?` · inclui ${afast} afastado${afast>1?'s':''}/licença`:'')
       +(partes.length?` · fora da lista: ${partes.join(', ')}`:'')
@@ -8311,7 +8454,7 @@ function renderBancoDados(){
       <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eee"><span>Colaboradores</span><strong>${nColab}</strong></div>
       <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eee"><span>Folhas (lançamentos)</span><strong>${nPay}</strong></div>
       <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eee"><span>Escalas salvas</span><strong>${nEsc}</strong></div>
-      <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eee"><span>Postos de trabalho</span><strong>${nPostos}</strong></div>
+      <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eee"><span>${V.Postos} de trabalho</span><strong>${nPostos}</strong></div>
       <div style="margin-top:8px;padding:6px 8px;background:#E3F2FD;border-radius:4px;color:#0D47A1;font-size:11px"><i class="fa-solid fa-circle-info"></i> Fonte: Firebase Firestore</div>
     `;
   }
@@ -10673,7 +10816,7 @@ function openFeriasPagamentoList(){
   const body = lista.length
     ? `<table style="width:100%;border-collapse:collapse;font-size:13px"><thead style="background:#F5F7FB;position:sticky;top:0"><tr>
         <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Colaborador</th>
-        <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Posto</th>
+        <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">${V.Posto}</th>
         <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Período das férias</th>
         <th style="padding:8px 10px;text-align:center;border-bottom:1px solid var(--border)">Pagar até</th>
         <th style="padding:8px 10px;text-align:center;border-bottom:1px solid var(--border)">Ação</th>
@@ -10747,7 +10890,7 @@ function exportReportCsv(){
     .filter(e => statusFilt === 'all' || (e.status||'ativo') === statusFilt)
     .sort((a,b)=>(a.nome||'').localeCompare(b.nome));
   if(todosEmps.length===0){ toast('Nenhum colaborador cadastrado.','warning'); return; }
-  const cols=['Nº','Nome','Posto','Escala','Dias Trabalhados','Faltas','Remuneração (R$)',
+  const cols=['Nº','Nome',(V.Posto),'Escala','Dias Trabalhados','Faltas','Remuneração (R$)',
     'VT (R$)','VR (R$)','VA Líquido (R$)','Adic. Noturno (R$)','Bonificação (R$)','Chave PIX'];
   const rows=[cols.join(';')];
   todosEmps.forEach((emp,i)=>{
@@ -10790,11 +10933,11 @@ function _exportBeneficiosCsv(){
   });
   let cols, rowFn;
   if(folha==='consolidado'){
-    cols=['Nº','Colaborador','Setor','Posto','Escala','VT (R$)','VR (R$)','VA (R$)','Bonificação (R$)','Total (R$)','Folha Lançada'];
+    cols=['Nº','Colaborador','Setor',(V.Posto),'Escala','VT (R$)','VR (R$)','VA (R$)','Bonificação (R$)','Total (R$)','Folha Lançada'];
     rowFn=(l,i)=>[i+1,l.emp.nome||'—',l.emp.setor||'—',l.emp.posto||'—',escalaLabel(l.emp.escala||'5x2A'),
       l.vt.toFixed(2),l.vr.toFixed(2),l.va.toFixed(2),l.bon.toFixed(2),(l.vt+l.vr+l.va+l.bon).toFixed(2),l.temFolha?'Sim':'Não'];
   } else if(folha==='vales'){
-    cols=['Nº','Colaborador','Setor','Posto','VT (R$)','VR (R$)','VA (R$)','Total Vales (R$)','Folha Lançada'];
+    cols=['Nº','Colaborador','Setor',(V.Posto),'VT (R$)','VR (R$)','VA (R$)','Total Vales (R$)','Folha Lançada'];
     rowFn=(l,i)=>[i+1,l.emp.nome||'—',l.emp.setor||'—',l.emp.posto||'—',
       l.vt.toFixed(2),l.vr.toFixed(2),l.va.toFixed(2),(l.vt+l.vr+l.va).toFixed(2),l.temFolha?'Sim':'Não'];
   } else {
@@ -10805,7 +10948,7 @@ function _exportBeneficiosCsv(){
       bonificacao:{lbl:'Bonificação (R$)',pick:l=>l.bon}
     }[folha];
     const quintaLbl=folha==='bonificacao'?'Chave PIX':'Escala';
-    cols=['Nº','Colaborador','Setor','Posto',quintaLbl,cfg.lbl,'Folha Lançada'];
+    cols=['Nº','Colaborador','Setor',(V.Posto),quintaLbl,cfg.lbl,'Folha Lançada'];
     rowFn=(l,i)=>{
       const q=folha==='bonificacao'?(l.emp.chavePix||'—'):escalaLabel(l.emp.escala||'5x2A');
       return [i+1,l.emp.nome||'—',l.emp.setor||'—',l.emp.posto||'—',q,cfg.pick(l).toFixed(2),l.temFolha?'Sim':'Não'];
@@ -11265,6 +11408,7 @@ function openEmployeeModal(id=null){
     setVal('emp-salario-base',emp.salarioBase||'');
     setVal('emp-posto',emp.posto||'');
     _garantirOpcaoPosto('emp-posto', emp.posto);   // posto inativo/renomeado não some do cadastro. #posto-inativo
+    try{ _aplicarSetores(); }catch(_){}   // setor gravado que não está na lista do ramo continua aparecendo. #ramo-atividade
     setVal('emp-setor',emp.setor||'');
     setVal('emp-cargo',emp.cargo||'');
     setVal('emp-exame-data',emp.exameAdmissionalData||'');
@@ -11806,7 +11950,7 @@ async function saveEmployee(){
     else if(fotoResult!==undefined) data.fotoUrl=fotoResult; // nova foto
     // fotoResult===undefined = não mudou (mantém o que já estava em data.fotoUrl)
     await DB.save('employees', _sanitizeForFirestore(data));
-    Auth.log(State.editingEmployeeId?'EMPLOYEE_UPDATED':'EMPLOYEE_CREATED', null, `${data.nome} (CPF: ${data.cpf||'—'}, Posto: ${data.posto||'—'})`);
+    Auth.log(State.editingEmployeeId?'EMPLOYEE_UPDATED':'EMPLOYEE_CREATED', null, `${data.nome} (CPF: ${data.cpf||'—'}, ${V.Posto}: ${data.posto||'—'})`);
     closeModal('modal-employee');
     toast(State.editingEmployeeId?'Colaborador atualizado!':'Colaborador cadastrado!');
     // Atualiza o cache local na hora (o listener confirma depois) e, se a Folha
@@ -11857,7 +12001,7 @@ function confirmDeleteEmployee(id){
   btn.onclick=async()=>{
     const payIds=State.payrolls.filter(p=>p.employeeId===id).map(p=>p.id);
     await Promise.all([DB.remove('employees',id),...payIds.map(pid=>DB.remove('payrolls',pid))]);
-    Auth.log('EMPLOYEE_DELETED', null, `${emp.nome} (CPF: ${emp.cpf||'—'}, Posto: ${emp.posto||'—'})`);
+    Auth.log('EMPLOYEE_DELETED', null, `${emp.nome} (CPF: ${emp.cpf||'—'}, ${V.Posto}: ${emp.posto||'—'})`);
     closeModal('modal-confirm'); toast('Colaborador excluído.','warning');
   };
   document.getElementById('modal-confirm').classList.remove('hidden');
@@ -11929,7 +12073,7 @@ function onPayrollBuscar(){
   if(!val('payroll-employee')){
     // Buscar sem colaborador escolhido: limpa a tela (deixa pronta pra nova busca)
     onPayrollEmployeeChange();
-    toast('Escolha um colaborador (ou um posto pra filtrar a lista) e clique em Buscar.','info');
+    toast(('Escolha um colaborador (ou um '+V.posto+' pra filtrar a lista) e clique em Buscar.'),'info');
     return;
   }
   onPayrollEmployeeChange();
@@ -12143,7 +12287,7 @@ function _cadastroPendencias(emp){
   if(!emp) return faltam;
   if(!(emp.salarioBase>0))                 faltam.push('Salário base');
   if(!emp.dataAdmissao)                    faltam.push('Data de admissão');
-  if(!emp.posto)                           faltam.push('Posto de trabalho');
+  if(!emp.posto)                           faltam.push((V.Posto+' de trabalho'));
   // Isento de controle de jornada não precisa de horário/escala — recebe
   // salário cheio sem ponto. Só exige os dados administrativos básicos.
   if(emp.isentoPonto) return faltam;
@@ -13080,7 +13224,7 @@ function renderBeneficiosLista(){
         <th style="padding:6px 8px;text-align:center;border-bottom:1px solid var(--border)"><input type="checkbox" onclick="_benefToggleAll(this)" title="Marcar todos"></th>
         <th style="padding:6px 8px;text-align:center;border-bottom:1px solid var(--border)">Matr.</th>
         <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Colaborador</th>
-        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">Posto</th>
+        <th style="padding:6px 8px;text-align:left;border-bottom:1px solid var(--border)">${V.Posto}</th>
         <th style="padding:6px 8px;text-align:center;border-bottom:1px solid var(--border)">Período</th>
         <th style="padding:6px 8px;text-align:right;border-bottom:1px solid var(--border)">VT/AM</th>
         <th style="padding:6px 8px;text-align:right;border-bottom:1px solid var(--border)">VR</th>
@@ -13208,7 +13352,7 @@ function renderBeneficiosLista(){
           <tr>
             <th style="padding:8px;text-align:center">Matr.</th>
             <th style="padding:8px;text-align:left">Colaborador</th>
-            <th style="padding:8px;text-align:left">Posto</th>
+            <th style="padding:8px;text-align:left">${V.Posto}</th>
             <th style="padding:8px;text-align:left">Motivo</th>
           </tr>
         </thead>
@@ -13251,7 +13395,7 @@ function renderBeneficiosLista(){
           <tr>
             <th style="padding:8px;text-align:center">Matr.</th>
             <th style="padding:8px;text-align:left">Colaborador</th>
-            <th style="padding:8px;text-align:left">Posto</th>
+            <th style="padding:8px;text-align:left">${V.Posto}</th>
             <th style="padding:8px;text-align:left">Motivo</th>
           </tr>
         </thead>
@@ -14302,7 +14446,7 @@ function openBeneficioDetalhe(empId, _ignEscopo, _ignIni, _ignFim){
   document.getElementById('benef-det-info').innerHTML =
     `<strong>Matrícula:</strong> ${matr} &nbsp;|&nbsp; <strong>CPF:</strong> ${emp.cpf||'—'}<br>` +
     `<strong>Período:</strong> ${periodoLabel}<br>` +
-    `<strong>Posto:</strong> ${posto} &nbsp;|&nbsp; <strong>Setor:</strong> ${emp.setor||'—'} &nbsp;|&nbsp; ` +
+    `<strong>${V.Posto}:</strong> ${posto} &nbsp;|&nbsp; <strong>Setor:</strong> ${emp.setor||'—'} &nbsp;|&nbsp; ` +
     `<strong>Escala:</strong> ${escalaLabel(emp.escala||'5x2A')}${emp.turnoNoturno?' (Noturno)':''}<br>` +
     `<strong>Dias — VT:</strong> ${b.diasVt} &nbsp;|&nbsp; <strong>VR (jornada &gt; 6h):</strong> <span style="color:#E65100">${b.diasVr}</span>` +
     `${b.semanas>0?` &nbsp;|&nbsp; <strong>Semanas:</strong> ${b.semanas}`:''}` +
@@ -14508,7 +14652,7 @@ function exportBeneficiosCanal(canal, formato){
     <th style="text-align:center">#</th>
     <th style="text-align:center">Matr.</th>
     <th>Colaborador</th>
-    <th>Posto</th>
+    <th>${V.Posto}</th>
     <th style="text-align:center">Período</th>
     <th style="text-align:center">Dias</th>
     <th style="text-align:right">Valor</th>
@@ -14620,7 +14764,7 @@ ${elegiveis.length ? `
     <th class="recebe" style="text-align:center">#</th>
     <th class="recebe" style="text-align:center">Matr.</th>
     <th class="recebe">Colaborador</th>
-    <th class="recebe">Posto</th>
+    <th class="recebe">${V.Posto}</th>
     <th class="recebe" style="text-align:right">Valor</th>
     <th class="recebe">Chave PIX</th>
   </tr></thead>
@@ -14640,7 +14784,7 @@ ${perderam.length ? `
     <th class="perdeu" style="text-align:center">#</th>
     <th class="perdeu" style="text-align:center">Matr.</th>
     <th class="perdeu">Colaborador</th>
-    <th class="perdeu">Posto</th>
+    <th class="perdeu">${V.Posto}</th>
     <th class="perdeu">Motivo</th>
   </tr></thead>
   <tbody>${rowsPerdeu}</tbody>
@@ -14755,7 +14899,7 @@ function exportBeneficiosLista(formato, soSelecionados){
     <th style="text-align:center">#</th>
     <th style="text-align:center">Matr.</th>
     <th>Colaborador</th>
-    <th>Posto</th>
+    <th>${V.Posto}</th>
     <th style="text-align:center">Período</th>
     <th style="text-align:right">VT/AM</th>
     <th style="text-align:right">VR</th>
@@ -14836,7 +14980,7 @@ function exportBeneficioDetalhe(formato){
 <p style="font-size:11px;color:#666;margin-bottom:8px">CNPJ: ${_e('cnpj')} &middot; ${_e('descricao')}</p>
 <div class="info">
   <div><strong>Matrícula:</strong> ${matrPdf} &middot; <strong>Colaborador:</strong> ${emp.nome} &middot; <strong>CPF:</strong> ${emp.cpf||'—'}</div>
-  <div><strong>Posto:</strong> ${ctx.posto} &middot; <strong>Setor:</strong> ${emp.setor||'—'}</div>
+  <div><strong>${V.Posto}:</strong> ${ctx.posto} &middot; <strong>Setor:</strong> ${emp.setor||'—'}</div>
   <div><strong>Escala:</strong> ${escalaLabel(emp.escala||'5x2A')}${emp.turnoNoturno?' (Noturno)':''}</div>
   <div><strong>Período:</strong> ${ctx.periodoLabel}</div>
   <div><strong>Dias trabalhados no período:</strong> ${ctx.b.dias}${ctx.b.semanas>0?` &middot; <strong>Semanas:</strong> ${ctx.b.semanas}`:''}</div>
@@ -15490,7 +15634,7 @@ function onAtestadoCategoriaChange(){
     if(obsLbl) obsLbl.innerHTML='Quem cobriu / motivo <span style="color:#c62828">*</span>';
     if(arqHint) arqHint.textContent='(opcional)';
     if(banner){ banner.style.background='#E3F2FD'; banner.style.color='#1565C0'; }
-    if(txt) txt.innerHTML='<strong>Posto coberto por colega</strong> — não houve falta operacional. <strong>Paga o dia</strong> (não desconta) e <strong>mantém DSR, VA e a Boa Permanência</strong> (NÃO conta como ausência). Informe quem cobriu.';
+    if(txt) txt.innerHTML=('<strong>'+V.Posto+' coberto por colega</strong> — não houve falta operacional. <strong>Paga o dia</strong> (não desconta) e <strong>mantém DSR, VA e a Boa Permanência</strong> (NÃO conta como ausência). Informe quem cobriu.');
   } else if(ehAbono){
     if(obsLbl) obsLbl.innerHTML='Motivo <span style="color:#c62828">*</span>';
     if(arqHint) arqHint.textContent='(opcional)';
@@ -23168,7 +23312,7 @@ function _gerarReciboEnvioHTML(d){
     <tr><td class="l">Matrícula</td><td>${esc(d.empMatricula)}</td></tr>
     <tr><td class="l">CPF</td><td>${esc(d.empCpf)}</td></tr>
     <tr><td class="l">Cargo</td><td>${esc(d.empCargo)}</td></tr>
-    <tr><td class="l">Posto</td><td>${esc(d.empPosto)}</td></tr>
+    <tr><td class="l">${V.Posto}</td><td>${esc(d.empPosto)}</td></tr>
   </table>
 
   <h2>Dados do Ato Disciplinar</h2>
@@ -24450,7 +24594,7 @@ function _comuAddPorCampo(campo, rotulo){
     toast(`${n} colaborador(es) adicionado(s) (${rotulo}: ${escolhidos.join(', ')}).`,'success');
   });
 }
-function _comuAddPorPosto() { _comuAddPorCampo('posto', 'Posto de trabalho'); }
+function _comuAddPorPosto() { _comuAddPorCampo('posto', (V.Posto+' de trabalho')); }
 function _comuAddPorSetor() { _comuAddPorCampo('setor', 'Setor'); }
 function _comuAddPorEscala(){
   const ativos = (State.employees||[]).filter(e=>(e.status||'ativo')==='ativo');
@@ -24564,7 +24708,7 @@ function _comuAddFiltroAvancado(){
       <div style="padding:14px 16px;overflow-y:auto;flex:1">
         ${secao('Turno (baseado no horário de entrada)', '⏰', 'turno',  turnos.map(t=>`${_TURNO_ICON[t]||''} ${t}`))}
         ${secao('Escala', '📅', 'escala', escalas)}
-        ${secao('Posto de trabalho', '🏢', 'posto',  postos)}
+        ${secao((V.Posto+' de trabalho'), '🏢', 'posto',  postos)}
         ${secao('Setor', '🌐', 'setor',  setores)}
       </div>
       <div class="modal-footer" style="border-top:1px solid #e2e8f0;padding:12px 16px;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap">
@@ -28305,7 +28449,7 @@ function renderContratosTable(){
 function populateContratoPostoSelect(){
   const sel=document.getElementById('contrato-posto'); if(!sel) return;
   const cur=sel.value;
-  sel.innerHTML='<option value="">— Selecione o posto —</option>';
+  sel.innerHTML=('<option value="">— Selecione o '+V.posto+' —</option>');
   // Só ativos (+ o posto já gravado no contrato, mesmo inativo). #posto-inativo
   _postosEscolhiveis(cur,'id').forEach(p=>{
     const opt=document.createElement('option');
@@ -28574,7 +28718,7 @@ async function _fatMontar(c, comp){
       cidade:posto.cidade||'', uf:posto.estado||'', cep:_soDig(posto.cep), ibge:await _fatIbgeDoCep(posto.cep) };
     if(!local.bairro||!local.cidade||!local.uf||local.cep.length!==8){ local=null; }
   }
-  if(emitir && !local){ emitir=false; avisos.push('endereço do posto incompleto (CEP, rua, bairro, cidade, UF): a NFS-e fica manual'); }
+  if(emitir && !local){ emitir=false; avisos.push(('endereço do '+V.posto+' incompleto (CEP, rua, bairro, cidade, UF): a NFS-e fica manual')); }
   const nfseObj={ emitir, natureza:servTxt, historico };
   if(temCodigos) nfseObj.servico=codigos;
   if(local) nfseObj.local=local;
@@ -29154,7 +29298,7 @@ function imprimirReciboEpi(movId){
     <tr><th colspan="2">Colaborador</th></tr>
     <tr><td><strong>Nome:</strong> ${esc(emp.nome||'—')}</td><td><strong>Registro:</strong> ${emp.registro?String(emp.registro).padStart(4,'0'):'—'}</td></tr>
     <tr><td><strong>Cargo:</strong> ${esc(emp.cargo||'—')}</td><td><strong>CPF:</strong> ${esc(emp.cpf||'—')}</td></tr>
-    <tr><td colspan="2"><strong>Posto:</strong> ${esc(emp.posto||'—')}</td></tr>
+    <tr><td colspan="2"><strong>${V.Posto}:</strong> ${esc(emp.posto||'—')}</td></tr>
   </table>
   <table>
     <tr><th>EPI / Item</th><th>CA</th><th>Tam.</th><th>Qtd</th><th>Data</th><th>Motivo</th></tr>
@@ -29303,9 +29447,9 @@ const _ALL_REPORT_TYPES = [
   {type:'afastados',       icon:'fa-user-clock',         label:'Afastados INSS',       desc:'Colaboradores afastados pelo INSS'},
   {type:'licenca-mat',    icon:'fa-baby',               label:'Licença Maternidade',  desc:'Colaboradoras em licença maternidade'},
   {type:'setor',           icon:'fa-sitemap',            label:'Por Setor',            desc:'Portaria, Limpeza, Manutenção...'},
-  {type:'posto',           icon:'fa-building',           label:'Por Posto',            desc:'Filtrar por local de trabalho'},
+  {type:'posto',           icon:'fa-building',           label:('Por '+V.Posto),            desc:'Filtrar por local de trabalho'},
   {type:'individual',      icon:'fa-file-invoice',       label:'Individual',           desc:'Ficha completa do colaborador'},
-  {type:'postos-cadastro', icon:'fa-building-user',      label:'Postos Cadastrados',   desc:'Lista de postos e colaboradores alocados'},
+  {type:'postos-cadastro', icon:'fa-building-user',      label:(V.Postos+' Cadastrados'),   desc:('Lista de '+V.postos+' e colaboradores alocados')},
   {type:'contratos-rel',   icon:'fa-file-signature',     label:'Contratos',            desc:'Contratos ativos, valores e reajustes'},
   {type:'comunicacoes',    icon:'fa-envelope',           label:'Mensagens (Auditoria)', desc:'Log de mensagens — autor, destinatário, leitura e datas'},
 ];
@@ -29626,7 +29770,7 @@ function _fichaCompletaHTML(e, idx){
           <tr><td class="lbl">Matrícula</td><td>${esc(reg)}</td></tr>
           <tr><td class="lbl">Cargo</td><td>${esc(e.cargo||'—')}</td></tr>
           <tr><td class="lbl">Setor</td><td>${esc(e.setor||'—')}</td></tr>
-          <tr><td class="lbl">Posto</td><td>${esc(e.posto||'—')}</td></tr>
+          <tr><td class="lbl">${V.Posto}</td><td>${esc(e.posto||'—')}</td></tr>
           <tr><td class="lbl">Admissão</td><td>${esc(formatDateBr(e.dataAdmissao)||'—')}</td></tr>
           ${e.dataDemissao?`<tr><td class="lbl">Demissão</td><td>${esc(formatDateBr(e.dataDemissao))}</td></tr>`:''}
           <tr><td class="lbl">Status</td><td>${esc(statusLbl)}</td></tr>
@@ -29700,7 +29844,7 @@ function _ativarBuscaRelatorio(){
   wrap.innerHTML = `
     <div style="position:relative;flex:1;max-width:380px">
       <i class="fa-solid fa-magnifying-glass" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:13px"></i>
-      <input type="text" id="report-busca-input" placeholder="Buscar por nome, matrícula, CPF, posto..." style="width:100%;padding:9px 9px 9px 32px;border:1px solid var(--border);border-radius:8px;font-size:13px">
+      <input type="text" id="report-busca-input" placeholder="Buscar por nome, matrícula, CPF, ${V.posto}..." style="width:100%;padding:9px 9px 9px 32px;border:1px solid var(--border);border-radius:8px;font-size:13px">
     </div>
     <span id="report-busca-cnt" style="font-size:12px;color:#666"></span>
   `;
@@ -30444,7 +30588,7 @@ async function _monitorAbonar(empId){
 async function _monitorCobertura(empId){
   if(!_mfPodeAgir()){ toast('Sem permissão.','error'); return; }
   const emp=State.employees.find(e=>e.id===empId); if(!emp) return;
-  const quem=(prompt(`Cobertura por colega — ${emp.nome}\n\nO posto foi coberto: paga o dia, NÃO conta como falta e MANTÉM a Boa Permanência.\n\nQuem cobriu o posto hoje? (ou o motivo)`, '')||'').trim();
+  const quem=(prompt(`Cobertura por colega — ${emp.nome}\n\nO ${V.posto} foi coberto: paga o dia, NÃO conta como falta e MANTÉM a Boa Permanência.\n\nQuem cobriu o ${V.posto} hoje? (ou o motivo)`, '')||'').trim();
   if(!quem){ toast('Cobertura cancelada — informe quem cobriu.','warning'); return; }
   const ymd=_mfYmdHoje();
   const comp=_competenciaDe(new Date());
@@ -30510,7 +30654,7 @@ async function renderMonitorFaltas(){
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">
         <thead><tr style="background:#fff7ed;border-bottom:2px solid #FED7AA;text-align:left">
           <th style="padding:10px 8px">Colaborador</th>
-          <th style="padding:10px 8px">Posto de Trabalho</th>
+          <th style="padding:10px 8px">${V.Posto} de Trabalho</th>
           <th style="padding:10px 8px;text-align:center">Entrada prevista</th>
           <th style="padding:10px 8px;text-align:center">Entrada real</th>
           <th style="padding:10px 8px;text-align:center">Atraso</th>
@@ -30544,7 +30688,7 @@ async function renderMonitorFaltas(){
       const escCell = `<td style="padding:10px 8px;text-align:center;font-size:12px"><span style="background:${_respFer?'#FFEBEE':'#EEF2F7'};color:${_respFer?'#C62828':'#475569'};border-radius:8px;padding:2px 8px;font-weight:700">${esc(f.escala||f.escalaFam||'—')}</span>${_respFer?'<div style="font-size:9px;color:#C62828;margin-top:2px">deveria folgar no feriado</div>':''}</td>`;
       const acoes = `<div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
           <button class="btn btn-sm" onclick="_monitorAbonar('${f.id}')" title="Justifica o dia — não desconta na folha (mas derruba a Boa Permanência)" style="font-size:11px;padding:4px 9px;background:#E8F5E9;color:#2E7D32;border:1px solid #A5D6A7"><i class="fa-solid fa-circle-check"></i> Abonar</button>
-          <button class="btn btn-sm" onclick="_monitorCobertura('${f.id}')" title="Posto coberto por colega — paga o dia, sem falta, MANTÉM a Boa Permanência" style="font-size:11px;padding:4px 9px;background:#E3F2FD;color:#1565C0;border:1px solid #90CAF9"><i class="fa-solid fa-people-arrows"></i> Cobertura</button>
+          <button class="btn btn-sm" onclick="_monitorCobertura('${f.id}')" title="${V.Posto} coberto por colega — paga o dia, sem falta, MANTÉM a Boa Permanência" style="font-size:11px;padding:4px 9px;background:#E3F2FD;color:#1565C0;border:1px solid #90CAF9"><i class="fa-solid fa-people-arrows"></i> Cobertura</button>
           <button class="btn btn-sm" onclick="_monitorInformar('${f.id}')" title="Falta injustificada (já é descontada na folha)" style="font-size:11px;padding:4px 9px;background:#FDECEA;color:#C62828;border:1px solid #EF9A9A"><i class="fa-solid fa-user-xmark"></i> Informar falta</button>
           <button class="btn btn-sm" onclick="_monitorAguardar('${f.id}')" title="Continuar monitorando" style="font-size:11px;padding:4px 9px;background:#FFF8E1;color:#E65100;border:1px solid #FFE082"><i class="fa-solid fa-hourglass-half"></i> Aguardar</button>
         </div>`;
@@ -30562,7 +30706,7 @@ async function renderMonitorFaltas(){
         <thead><tr style="background:#fafafa;border-bottom:2px solid #e5e7eb;text-align:left">
           <th style="padding:10px 8px">Colaborador</th>
           <th style="padding:10px 8px">Setor / Cargo</th>
-          <th style="padding:10px 8px">Posto de Trabalho</th>
+          <th style="padding:10px 8px">${V.Posto} de Trabalho</th>
           <th style="padding:10px 8px;text-align:center">Escala</th>
           <th style="padding:10px 8px;text-align:center">Entrada prevista</th>
           <th style="padding:10px 8px;text-align:center">Atraso</th>
@@ -30589,7 +30733,7 @@ async function renderMonitorFaltas(){
     ${corpo}
     ${atrasosBloco}
     <div style="margin-top:18px;padding:10px 14px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:13px">
-      <i class="fa-solid fa-circle-info"></i> <strong>Abonar</strong> = justifica o dia (não desconta, mas <em>derruba a Boa Permanência</em>). <strong>Cobertura</strong> = posto coberto por colega (paga o dia, sem falta, <em>mantém a Boa Permanência</em>). <strong>Informar falta</strong> = injustificada (o dia sem batida já é descontado na folha). <strong>Aguardar</strong> = continua monitorando. A lista atualiza ao abrir e a cada 5 min.
+      <i class="fa-solid fa-circle-info"></i> <strong>Abonar</strong> = justifica o dia (não desconta, mas <em>derruba a Boa Permanência</em>). <strong>Cobertura</strong> = ${V.posto} coberto por colega (paga o dia, sem falta, <em>mantém a Boa Permanência</em>). <strong>Informar falta</strong> = injustificada (o dia sem batida já é descontado na folha). <strong>Aguardar</strong> = continua monitorando. A lista atualiza ao abrir e a cada 5 min.
     </div>`;
 }
 
@@ -30913,7 +31057,7 @@ function _renderAutzUI(){
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
           <div style="flex:1;min-width:0">
             <div style="font-weight:700;font-size:14px;color:var(--text)">${nomeLink}</div>
-            <div style="font-size:11px;color:#888;margin-top:2px">Matrícula ${matr}${p.employeeCpf?' · CPF '+p.employeeCpf:''}${(p.posto||empCad?.posto)?' · Posto '+esc(p.posto||empCad.posto):''}</div>
+            <div style="font-size:11px;color:#888;margin-top:2px">Matrícula ${matr}${p.employeeCpf?' · CPF '+p.employeeCpf:''}${(p.posto||empCad?.posto)?(' · '+V.Posto+' ')+esc(p.posto||empCad.posto):''}</div>
           </div>
           <span style="background:${corStatus};color:#fff;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:700;letter-spacing:.4px">${lblStatus}</span>
         </div>
@@ -31092,7 +31236,7 @@ function _reportBeneficios(){
   let cols, rows, tfoot, moneyFrom;
 
   if(folha==='consolidado'){
-    cols=['#','Colaborador','Setor','Posto','VT','VR','VA','Bonificação','Total'];
+    cols=['#','Colaborador','Setor',(V.Posto),'VT','VR','VA','Bonificação','Total'];
     moneyFrom=6;
     rows=linhas.length? linhas.map((l,i)=>{
       const tot=l.vt+l.vr+l.va+l.bon;
@@ -31100,7 +31244,7 @@ function _reportBeneficios(){
     }).join('') : `<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador encontrado</td></tr>`;
     tfoot=`<tr><td></td><td></td><td><strong>TOTAIS</strong></td><td></td><td></td><td>${fmtMoney(tVT)}</td><td>${fmtMoney(tVR)}</td><td>${fmtMoney(tVA)}</td><td>${fmtMoney(tBon)}</td><td><strong>${fmtMoney(tVT+tVR+tVA+tBon)}</strong></td></tr>`;
   } else if(folha==='vales'){
-    cols=['#','Colaborador','Setor','Posto','VT','VR','VA','Total Vales'];
+    cols=['#','Colaborador','Setor',(V.Posto),'VT','VR','VA','Total Vales'];
     moneyFrom=6;
     rows=linhas.length? linhas.map((l,i)=>{
       const tot=l.vt+l.vr+l.va;
@@ -31115,7 +31259,7 @@ function _reportBeneficios(){
       bonificacao:{lbl:'Bonificação', pick:l=>l.bon}
     }[folha];
     const quinta = folha==='bonificacao' ? 'Chave PIX' : 'Escala';
-    cols=['#','Colaborador','Setor','Posto',quinta,cfg.lbl];
+    cols=['#','Colaborador','Setor',(V.Posto),quinta,cfg.lbl];
     moneyFrom=7;
     let tot=0;
     rows=linhas.length? linhas.map((l,i)=>{
@@ -31139,7 +31283,7 @@ function _reportBeneficios(){
 function _reportCadastral(){
   let list=_filtrarCadastral();
   _reportHeader('Relatório Cadastral Completo', `${list.length} colaborador(es)`);
-  const cols=['#','Reg.','Nome','Setor','Posto','Escala','Admissão','Status','CPF','RG','CTPS Nº','PIS/NIT','Nascimento','Salário Base'];
+  const cols=['#','Reg.','Nome','Setor',(V.Posto),'Escala','Admissão','Status','CPF','RG','CTPS Nº','PIS/NIT','Nascimento','Salário Base'];
   const rows=list.length===0?`<tr><td colspan="14" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador encontrado</td></tr>`:
     list.map((e,i)=>`<tr data-emp-id="${e.id}">
       <td>${i+1}</td>
@@ -31165,7 +31309,7 @@ function _reportCadastral(){
 function _reportContatos(){
   let list=_filtrarCadastral();
   _reportHeader('Relatório de Contatos', `${list.length} colaborador(es)`);
-  const cols=['#','Nome','Setor','Posto','Celular','E-mail','CEP','Endereço','Bairro','Cidade/UF','Chave PIX'];
+  const cols=['#','Nome','Setor',(V.Posto),'Celular','E-mail','CEP','Endereço','Bairro','Cidade/UF','Chave PIX'];
   const rows=list.length===0?`<tr><td colspan="11" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador encontrado</td></tr>`:
     list.map((e,i)=>`<tr data-emp-id="${e.id}">
       <td>${i+1}</td>
@@ -31200,7 +31344,7 @@ function _reportFeriasMarcadas(){
   const list=ativos.filter(e=>(e.ferias||[]).some(f=>new Date(f.fim+'T00:00:00')>=hoje))
     .sort((a,b)=>a.nome.localeCompare(b.nome));
   _reportHeader('Relatório de Férias Marcadas', `${list.length} colaborador(es)`);
-  const cols=['#','Nome','Setor','Posto','Início','Fim','Dias','Tipo','Situação'];
+  const cols=['#','Nome','Setor',(V.Posto),'Início','Fim','Dias','Tipo','Situação'];
   const rows=list.length===0?`<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador com férias marcadas</td></tr>`:
     list.flatMap((e,i)=>{
       const futuras=(e.ferias||[]).filter(f=>new Date(f.fim+'T00:00:00')>=hoje)
@@ -31232,7 +31376,7 @@ function _reportFeriasPendentes(){
     return futuras.length===0;
   }).sort((a,b)=>a.nome.localeCompare(b.nome));
   _reportHeader('Relatório de Férias Pendentes', `${list.length} colaborador(es)`);
-  const cols=['#','Nome','Setor','Posto','Admissão','Meses s/ férias','Status'];
+  const cols=['#','Nome','Setor',(V.Posto),'Admissão','Meses s/ férias','Status'];
   const rows=list.length===0?`<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador com férias pendentes</td></tr>`:
     list.map((e,i)=>{
       const admissao=new Date(e.dataAdmissao+'T00:00:00');
@@ -31252,7 +31396,7 @@ function _reportAfastados(){
   const list=_filtrarEmpsPorEscopo(State.employees).filter(e=>(e.status||'ativo')==='afastado')
     .sort((a,b)=>a.nome.localeCompare(b.nome));
   _reportHeader('Relatório de Afastados INSS', `${list.length} colaborador(es)`);
-  const cols=['#','Reg.','Nome','Setor','Posto','Admissão','CPF','Celular'];
+  const cols=['#','Reg.','Nome','Setor',(V.Posto),'Admissão','CPF','Celular'];
   const rows=list.length===0?`<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador afastado</td></tr>`:
     list.map((e,i)=>`<tr><td>${i+1}</td>
       <td>${e.registro?String(e.registro).padStart(4,'0'):'—'}</td>
@@ -31268,7 +31412,7 @@ function _reportLicencaMaternidade(){
   const list=_filtrarEmpsPorEscopo(State.employees).filter(e=>(e.status||'ativo')==='licenca-maternidade')
     .sort((a,b)=>a.nome.localeCompare(b.nome));
   _reportHeader('Relatório de Licença Maternidade', `${list.length} colaboradora(s)`);
-  const cols=['#','Reg.','Nome','Setor','Posto','Admissão','Início Licença','Prev. Retorno','CPF','Celular'];
+  const cols=['#','Reg.','Nome','Setor',(V.Posto),'Admissão','Início Licença','Prev. Retorno','CPF','Celular'];
   const rows=list.length===0
     ?`<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhuma colaboradora em licença maternidade</td></tr>`
     :list.map((e,i)=>`<tr><td>${i+1}</td>
@@ -31293,7 +31437,7 @@ function _reportSetor(){
   if(statusFilt!=='all') list=list.filter(e=>(e.status||'ativo')===statusFilt);
   list.sort((a,b)=>a.nome.localeCompare(b.nome));
   _reportHeader(`Relatório por Setor — ${setor}`, `${list.length} colaborador(es)`);
-  const cols=['#','Reg.','Nome','Posto','Escala','Admissão','Status','CPF','Celular','Salário Base'];
+  const cols=['#','Reg.','Nome',(V.Posto),'Escala','Admissão','Status','CPF','Celular','Salário Base'];
   const rows=list.length===0?`<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador neste setor</td></tr>`:
     list.map((e,i)=>`<tr><td>${i+1}</td>
       <td>${e.registro?String(e.registro).padStart(4,'0'):'—'}</td>
@@ -31310,11 +31454,11 @@ function _reportSetor(){
 // 8. Por Posto
 function _reportPosto(){
   const posto=(val('report-posto-val')||'').toLowerCase().trim();
-  if(!posto){ toast('Digite o nome ou parte do nome do posto.','error'); return; }
+  if(!posto){ toast(('Digite o nome ou parte do nome do '+V.posto+'.'),'error'); return; }
   const list=_filtrarEmpsPorEscopo(State.employees).filter(e=>(e.posto||'').toLowerCase().includes(posto))
     .sort((a,b)=>a.nome.localeCompare(b.nome));
-  _reportHeader(`Relatório por Posto — "${val('report-posto-val')}"`, `${list.length} colaborador(es)`);
-  const cols=['#','Reg.','Nome','Setor','Posto','Escala','Admissão','Status','Celular'];
+  _reportHeader(`Relatório por ${V.Posto} — "${val('report-posto-val')}"`, `${list.length} colaborador(es)`);
+  const cols=['#','Reg.','Nome','Setor',(V.Posto),'Escala','Admissão','Status','Celular'];
   const rows=list.length===0?`<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-muted)">Nenhum colaborador encontrado neste posto</td></tr>`:
     list.map((e,i)=>`<tr><td>${i+1}</td>
       <td>${e.registro?String(e.registro).padStart(4,'0'):'—'}</td>
@@ -31332,9 +31476,9 @@ function _reportPosto(){
 function _reportPostosCadastro(){
   const detalhe=val('report-postos-detalhe')||'resumo';
   const lista=[...State.postos].sort((a,b)=>(a.razaoSocial||'').localeCompare(b.razaoSocial||''));
-  if(lista.length===0){ toast('Nenhum posto cadastrado.','warning'); return; }
+  if(lista.length===0){ toast(('Nenhum '+V.posto+' cadastrado.'),'warning'); return; }
   const nAtivosP=lista.filter(_postoAtivo).length;
-  _reportHeader('Relatório de Postos de Trabalho', `${lista.length} posto(s) cadastrado(s) — ${nAtivosP} ativo(s), ${lista.length-nAtivosP} inativo(s)`);
+  _reportHeader(('Relatório de '+V.Postos+' de Trabalho'), `${lista.length} ${V.posto==='local'?'local(is)':'posto(s)'} cadastrado(s) — ${nAtivosP} ativo(s), ${lista.length-nAtivosP} inativo(s)`);
 
   if(detalhe==='resumo'){
     // Relatório traz ATIVOS e INATIVOS — o posto desativado continua sendo histórico. #posto-inativo
@@ -31369,7 +31513,7 @@ function _reportPostosCadastro(){
           <span style="float:right;font-size:12px;color:var(--primary);font-weight:700">${colab.length} colaborador(es)</span>
         </div>`;
       if(colab.length===0){
-        html+=`<p style="font-size:13px;color:#999;padding:0 14px">Nenhum colaborador ativo alocado neste posto.</p>`;
+        html+=`<p style="font-size:13px;color:#999;padding:0 14px">Nenhum colaborador ativo alocado neste ${V.posto}.</p>`;
       } else {
         html+=`<table class="data-table" style="margin:0"><thead><tr>
           <th>#</th><th>Reg.</th><th>Nome</th><th>Setor</th><th>Escala</th><th>Admissão</th><th>Celular</th>
@@ -31468,7 +31612,7 @@ function _reportContratos(){
 
   document.getElementById('report-body-area').innerHTML=`<div style="overflow-x:auto"><table class="data-table" style="min-width:900px">
     <thead><tr>
-      <th style="${thStyle}">Posto / Cliente</th>
+      <th style="${thStyle}">${V.Posto} / Cliente</th>
       <th style="${thStyle}">CNPJ</th>
       <th style="${thStyle}">Objeto</th>
       <th style="${thStyle}">Valor/Mês</th>
@@ -31668,6 +31812,12 @@ const CCT_FUNCOES_DEFAULT = [
   { funcao:'Auxiliar/Oficial de Serv. Gerais', salario:0, observacao:'' },
   { funcao:'Zelador',                        salario:0, observacao:'+ Acúmulo de Função 20%' }
 ];
+// Fora da portaria/condomínio, as funções sugeridas saem do ramo (Configurações › Ramo de atividade). #ramo-atividade
+function _cctFuncoesDefault(){
+  const r=_ramo();
+  if(r==='prestadora' || r==='condominio') return CCT_FUNCOES_DEFAULT;
+  return _ramoInfo().cargosEx.split(', ').map(f=>({ funcao:f, salario:0, observacao:'' }));
+}
 
 function renderCctSalariosFuncao(lista){
   const cont=document.getElementById('cct-salarios-funcao-list'); if(!cont) return;
@@ -31852,7 +32002,7 @@ function openCctModal(){
     setVal('cct-he-vencidas-perc', cct.heVencidasPerc||50);                    // #14-cct
     renderCctSalariosFuncao(Array.isArray(cct.salariosPorFuncao) && cct.salariosPorFuncao.length
       ? cct.salariosPorFuncao
-      : CCT_FUNCOES_DEFAULT);
+      : _cctFuncoesDefault());
   } else {
     infoEl.style.display='none';
     ['cct-vigencia','cct-salario-base','cct-vt-diario','cct-vr-diario','cct-va-mensal','cct-bonificacao','cct-plr',
@@ -31865,7 +32015,7 @@ function openCctModal(){
     setVal('cct-banco-aviso',30);
     setVal('cct-hora-noturna','reduzida');   // #10-cct (padrão CLT)
     setVal('cct-he-vencidas-perc',50);       // #14-cct (padrão CLT)
-    renderCctSalariosFuncao(CCT_FUNCOES_DEFAULT);
+    renderCctSalariosFuncao(_cctFuncoesDefault());
   }
 }
 
@@ -32250,7 +32400,7 @@ function _ihNoEscopo(h){
 // Trava de ação: nada de mexer em holerite de posto alheio (nem por id na mão).
 function _ihAssertEscopo(h){
   if(_ihNoEscopo(h)) return true;
-  toast('Este holerite é de um colaborador fora dos seus postos.','error');
+  toast(('Este holerite é de um colaborador fora dos seus '+V.postos+'.'),'error');
   return false;
 }
 
@@ -32840,7 +32990,7 @@ async function onImportarHoleriteArquivos(event){
     // dizer isso na hora evita o "sumiu holerite". #importar-holerite
     const _restrito=_ihEscopoRestrito();
     const avisoEscopo = _restrito && (pend||foraEscopo)
-      ? `<div style="margin-top:6px;font-size:12px;color:#1E3A8A"><i class="fa-solid fa-user-shield"></i> ${pend?`<strong>${pend}</strong> em pendência de vínculo `:''}${pend&&foraEscopo?' e ':''}${foraEscopo?`<strong>${foraEscopo}</strong> de colaborador(es) de outro posto `:''}— não aparece(m) na sua lista; ficou(aram) com o gestor geral.</div>`
+      ? `<div style="margin-top:6px;font-size:12px;color:#1E3A8A"><i class="fa-solid fa-user-shield"></i> ${pend?`<strong>${pend}</strong> em pendência de vínculo `:''}${pend&&foraEscopo?' e ':''}${foraEscopo?`<strong>${foraEscopo}</strong> de colaborador(es) de outro ${V.posto} `:''}— não aparece(m) na sua lista; ficou(aram) com o gestor geral.</div>`
       : '';
     _setSt(`<i class="fa-solid fa-circle-check" style="color:var(--success)"></i> Concluído: <strong>${ok}</strong> vinculado(s) automaticamente, <strong>${pend}</strong> em pendência${erro?`, <strong>${erro}</strong> não lido(s)`:''}.${avisoEscopo}${_semLinhas?`<div style="margin-top:6px;font-size:12px;color:#B45309"><i class="fa-solid fa-triangle-exclamation"></i> Em <strong>${_semLinhas}</strong> holerite(s) as linhas lidas não fecharam com o líquido — consignado/pensão desses <strong>não</strong> entram na folha (confira o PDF).</div>`:''}`);
     toast(`${ok} vinculado(s), ${pend} pendente(s)${erro?`, ${erro} não lido(s)`:''}.`, pend||erro?'warning':'success');
@@ -33253,7 +33403,7 @@ function renderImportaHolerite(){
   if(restrito){
     const postos=_postosDoUsuario(Auth.currentUser)||[];
     html+=`<div style="border:1px solid #BFDBFE;background:#EFF6FF;border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:12px;color:#1E3A8A">
-      <i class="fa-solid fa-user-shield"></i> Você enxerga os holerites dos seus postos: <strong>${postos.map(p=>esc(p)).join(' · ')}</strong>.
+      <i class="fa-solid fa-user-shield"></i> Você enxerga os holerites dos seus ${V.postos}: <strong>${postos.map(p=>esc(p)).join(' · ')}</strong>.
       <div style="font-size:11px;color:#3B82F6;margin-top:3px">Holerites que a IA ainda não reconheceu (pendências de vínculo) não têm colaborador — e por isso ficam com o gestor geral.</div>
     </div>`;
   }
@@ -35541,7 +35691,7 @@ function openPendentesHEList(){
     <thead style="background:#F5F7FB;position:sticky;top:0">
       <tr>
         <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Colaborador</th>
-        <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Posto</th>
+        <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">${V.Posto}</th>
         <th style="padding:8px 10px;text-align:center;border-bottom:1px solid var(--border)">Dias</th>
         <th style="padding:8px 10px;text-align:right;border-bottom:1px solid var(--border)">Divergência</th>
         <th style="padding:8px 10px;text-align:center;border-bottom:1px solid var(--border)">Ação</th>
@@ -35693,7 +35843,7 @@ async function openFaltasList(){
     <thead style="background:#F5F7FB;position:sticky;top:0">
       <tr>
         <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Colaborador</th>
-        <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">Posto</th>
+        <th style="padding:8px 10px;text-align:left;border-bottom:1px solid var(--border)">${V.Posto}</th>
         <th style="padding:8px 10px;text-align:center;border-bottom:1px solid var(--border)">Faltas</th>
         <th style="padding:8px 10px;text-align:center;border-bottom:1px solid var(--border)">Ação</th>
       </tr>
@@ -36663,7 +36813,7 @@ function _segmentosLotacaoHtml(emp, mes, ano){
     <table style="width:100%;border-collapse:collapse;font-size:10px;margin-top:4px">
       <thead><tr style="background:#D1C4E9">
         <th style="border:1px solid #B39DDB;padding:3px 6px;text-align:left">Período</th>
-        <th style="border:1px solid #B39DDB;padding:3px 6px;text-align:left">Posto</th>
+        <th style="border:1px solid #B39DDB;padding:3px 6px;text-align:left">${V.Posto}</th>
         <th style="border:1px solid #B39DDB;padding:3px 6px;text-align:left">Função</th>
         <th style="border:1px solid #B39DDB;padding:3px 6px;text-align:left">Escala/Turno</th>
         <th style="border:1px solid #B39DDB;padding:3px 6px;text-align:right">Salário</th>
@@ -36985,7 +37135,7 @@ ${isPreview?`<div class="preview-banner">
   <div class="info-item"><div class="info-label">Cargo / Função</div><div class="info-value">${emp.cargo||emp.setor||'—'}</div></div>
   <div class="info-item"><div class="info-label">Escala</div><div class="info-value">${emp.escala?escalaLabel(emp.escala):'—'}</div></div>
   <div class="info-item"><div class="info-label">Admissão</div><div class="info-value">${emp.dataAdmissao?fmtDate(emp.dataAdmissao):'—'}</div></div>
-  <div class="info-item"><div class="info-label">Posto de Trabalho</div><div class="info-value">${posto.razaoSocial||'—'}</div></div>
+  <div class="info-item"><div class="info-label">${V.Posto} de Trabalho</div><div class="info-value">${posto.razaoSocial||'—'}</div></div>
   <div class="info-item"><div class="info-label">Salário Base</div><div class="info-value">${fmtMoney(salarioBase)}</div></div>
   <div class="info-item"><div class="info-label">Horário Contratual</div><div class="info-value">${emp.horarioEntrada||'—'} – ${emp.horarioSaida||'—'}${emp.semRefeicao?' <span style="font-size:10px;color:#C62828">(Sem refeição)</span>':((emp.horarioRefIni||emp.horarioRefFim)?` <span style="font-size:10px;color:#888">(Ref. ${emp.horarioRefIni||'—'}–${emp.horarioRefFim||'—'})</span>`:'')}</div></div>
   <div class="info-item"><div class="info-label">Banco de Horas</div><div class="info-value">${(function(){const s=bancoSaldo(emp.id);return s>0.0001?_fmtHoras(s):'—';})()}</div></div>
@@ -37415,7 +37565,7 @@ function _buildFolhaHtmlFromRecord(emp, p){
   <div class="info-item"><div class="info-label">Cargo / Função</div><div class="info-value">${emp.cargo||emp.setor||'—'}</div></div>
   <div class="info-item"><div class="info-label">Escala</div><div class="info-value">${emp.escala?escalaLabel(emp.escala):'—'}</div></div>
   <div class="info-item"><div class="info-label">Admissão</div><div class="info-value">${emp.dataAdmissao?fmtDate(emp.dataAdmissao):'—'}</div></div>
-  <div class="info-item"><div class="info-label">Posto de Trabalho</div><div class="info-value">${posto.razaoSocial||'—'}</div></div>
+  <div class="info-item"><div class="info-label">${V.Posto} de Trabalho</div><div class="info-value">${posto.razaoSocial||'—'}</div></div>
   <div class="info-item"><div class="info-label">Salário Base</div><div class="info-value">${fmtMoney(emp.salarioBase||0)}</div></div>
   <div class="info-item"><div class="info-label">Horário Contratual</div><div class="info-value">${emp.horarioEntrada||'—'} – ${emp.horarioSaida||'—'}${emp.semRefeicao?' <span style="font-size:10px;color:#C62828">(Sem refeição)</span>':((emp.horarioRefIni||emp.horarioRefFim)?` <span style="font-size:10px;color:#888">(Ref. ${emp.horarioRefIni||'—'}–${emp.horarioRefFim||'—'})</span>`:'')}</div></div>
   <div class="info-item"><div class="info-label">Banco de Horas</div><div class="info-value">${(function(){const s=bancoSaldo(emp.id);return s>0.0001?_fmtHoras(s):'—';})()}</div></div>
@@ -37670,7 +37820,7 @@ function _reportIndividual(){
       <table class="report-table" style="font-size:12px"><tbody>
         <tr><td style="${thStyle}">Escala</td><td style="${tdStyle}">${escalaLabel(emp.escala||'5x2A')}</td></tr>
         <tr><td style="${thStyle}">Setor</td><td style="${tdStyle}">${emp.setor||'—'}</td></tr>
-        <tr><td style="${thStyle}">Posto</td><td style="${tdStyle}">${emp.posto||'—'}</td></tr>
+        <tr><td style="${thStyle}">${V.Posto}</td><td style="${tdStyle}">${emp.posto||'—'}</td></tr>
         <tr><td style="${thStyle}">Admissão</td><td style="${tdStyle}">${formatDateBr(emp.dataAdmissao)}</td></tr>
         <tr><td style="${thStyle}">Demissão</td><td style="${tdStyle}">${formatDateBr(emp.dataDemissao)||'—'}</td></tr>
         <tr><td style="${thStyle}">Salário Base</td><td style="${tdStyle}">${fmtMoney(emp.salarioBase||0)}</td></tr>
@@ -37965,7 +38115,7 @@ function renderPostosTable(){
      (p.cidade||'').toLowerCase().includes(q))
   );
   if(lista.length===0){
-    tbody.innerHTML=`<tr><td colspan="8" class="empty-row"><i class="fa-solid fa-building"></i> Nenhum posto ${_postoTab==='ativos'?'ativo':'inativo'}</td></tr>`;
+    tbody.innerHTML=`<tr><td colspan="8" class="empty-row"><i class="fa-solid fa-building"></i> Nenhum ${V.posto} ${_postoTab==='ativos'?'ativo':'inativo'}</td></tr>`;
     return;
   }
   tbody.innerHTML=lista.map(p=>{
@@ -37987,7 +38137,7 @@ function renderPostosTable(){
       <td>${statusBadge}</td>
       <td>
         <button class="btn-action btn-edit" onclick="openPostoModal('${p.id}')" title="Editar"><i class="fa-solid fa-pen"></i></button>
-        <button class="btn-action" style="color:${ativo?'#E65100':'#1B5E20'}" onclick="confirmTogglePosto('${p.id}')" title="${ativo?'Desativar posto (sai da carteira, histórico preservado)':'Reativar posto'}"><i class="fa-solid fa-${ativo?'circle-xmark':'rotate-left'}"></i></button>
+        <button class="btn-action" style="color:${ativo?'#E65100':'#1B5E20'}" onclick="confirmTogglePosto('${p.id}')" title="${ativo?('Desativar '+V.posto+' (sai da carteira, histórico preservado)'):'Reativar posto'}"><i class="fa-solid fa-${ativo?'circle-xmark':'rotate-left'}"></i></button>
         <button class="btn-action btn-danger" onclick="confirmDeletePosto('${p.id}')" title="Excluir"><i class="fa-solid fa-trash"></i></button>
       </td>
     </tr>`;
@@ -38001,10 +38151,10 @@ function confirmTogglePosto(id){
   const lotados=State.employees.filter(e=>e.posto===p.razaoSocial && (e.status||'ativo')==='ativo').length;
   const nome=esc(p.nomeFantasia||p.razaoSocial);
   document.getElementById('confirm-message').innerHTML = ativo
-    ? `Desativar o posto <strong>${nome}</strong>?<br><br>
+    ? `Desativar o ${V.posto} <strong>${nome}</strong>?<br><br>
        Ele sai das listas de escolha (cadastro, transferência e contrato), mas <strong>continua nos filtros, no histórico e nos relatórios</strong>. É só reativar quando voltar para a carteira.
-       ${lotados?`<br><br><span style="color:#C62828"><i class="fa-solid fa-triangle-exclamation"></i> Atenção: <strong>${lotados}</strong> colaborador(es) ativo(s) ainda lotado(s) neste posto — transfira-os quando puder.</span>`:''}`
-    : `Reativar o posto <strong>${nome}</strong>?<br><br>Ele volta a aparecer nas listas de escolha.`;
+       ${lotados?`<br><br><span style="color:#C62828"><i class="fa-solid fa-triangle-exclamation"></i> Atenção: <strong>${lotados}</strong> colaborador(es) ativo(s) ainda lotado(s) neste ${V.posto} — transfira-os quando puder.</span>`:''}`
+    : `Reativar o ${V.posto} <strong>${nome}</strong>?<br><br>Ele volta a aparecer nas listas de escolha.`;
   const btn=document.getElementById('confirm-ok-btn');
   btn.innerHTML=ativo?'<i class="fa-solid fa-circle-xmark"></i> Desativar':'<i class="fa-solid fa-rotate-left"></i> Reativar';
   const textoOriginal=btn.innerHTML;   // captura DEPOIS: no erro o botão volta ao rótulo desta ação
@@ -38017,9 +38167,9 @@ function confirmTogglePosto(id){
       await DB.save('postos', atualizado);
       Auth.log(ativo?'POSTO_DESATIVADO':'POSTO_REATIVADO', null, p.razaoSocial);
       closeModal('modal-confirm');
-      toast(ativo?`✓ Posto "${p.razaoSocial}" desativado — continua no histórico.`:`✓ Posto "${p.razaoSocial}" reativado.`, ativo?'warning':'success');
+      toast(ativo?`✓ ${V.Posto} "${p.razaoSocial}" desativado — continua no histórico.`:`✓ ${V.Posto} "${p.razaoSocial}" reativado.`, ativo?'warning':'success');
     }catch(e){
-      toast('Erro ao alterar o posto: '+(e.message||e),'error');
+      toast(('Erro ao alterar o '+V.posto+': ')+(e.message||e),'error');
     }finally{
       btn.disabled=false; btn.innerHTML=textoOriginal;
     }
@@ -38031,7 +38181,7 @@ function populatePostoSelect(){
   const sel=document.getElementById('emp-posto');
   if(!sel) return;
   const current=sel.value;
-  sel.innerHTML='<option value="">— Selecione o posto —</option>';
+  sel.innerHTML=('<option value="">— Selecione o '+V.posto+' —</option>');
   _postosEscolhiveis(current).forEach(p=>{
     const opt=document.createElement('option');
     opt.value=p.razaoSocial;
@@ -38051,7 +38201,7 @@ function _garantirOpcaoPosto(selectId, valor){
   const p=State.postos.find(x=>x.razaoSocial===valor);
   const opt=document.createElement('option');
   opt.value=valor;
-  opt.textContent=valor+(p&&p.cidade?' — '+p.cidade:'')+(p?_postoSufixo(p):' — posto removido');
+  opt.textContent=valor+(p&&p.cidade?' — '+p.cidade:'')+(p?_postoSufixo(p):(' — '+V.posto+' removido'));
   sel.appendChild(opt);
   sel.value=valor;
 }
@@ -38061,7 +38211,7 @@ function openPostoModal(id=null){
   const titleEl=document.getElementById('modal-posto-title');
   if(id){
     const p=State.postos.find(x=>x.id===id); if(!p) return;
-    titleEl.innerHTML='<i class="fa-solid fa-building"></i> Editar Posto';
+    titleEl.innerHTML=('<i class="fa-solid fa-building"></i> Editar '+V.Posto);
     setVal('posto-id',p.id);
     setVal('posto-razao',p.razaoSocial||'');
     setVal('posto-fantasia',p.nomeFantasia||'');
@@ -38078,7 +38228,7 @@ function openPostoModal(id=null){
     const statusEl=document.getElementById('cnpj-lookup-status');
     if(statusEl) statusEl.style.display='none';
   } else {
-    titleEl.innerHTML='<i class="fa-solid fa-building"></i> Novo Posto';
+    titleEl.innerHTML=('<i class="fa-solid fa-building"></i> Novo '+V.Posto);
     ['posto-id','posto-razao','posto-fantasia','posto-cnpj','posto-telefone','posto-email','posto-cep',
      'posto-endereco','posto-numero','posto-complemento','posto-bairro','posto-cidade','posto-estado']
       .forEach(id=>setVal(id,''));
@@ -38115,9 +38265,9 @@ async function savePosto(){
   try {
     await DB.save('postos',record);
     Auth.log(existingPostoId?'POSTO_UPDATED':'POSTO_CREATED', null, `${razao}${record.cidade?' — '+record.cidade:''}`);
-    toast(existingPostoId?'Posto atualizado!':'Posto cadastrado!');
+    toast(existingPostoId?(V.Posto+' atualizado!'):(V.Posto+' cadastrado!'));
     closeModal('modal-posto');
-  } catch(e){ toast('Erro ao salvar posto.','error'); }
+  } catch(e){ toast(('Erro ao salvar '+V.posto+'.'),'error'); }
 }
 
 // ── RUBRICAS — catálogo de proventos/descontos (Fase 1) ──────────────
@@ -38244,7 +38394,7 @@ function renderHistoricoLotacao(emp){
     <div style="overflow-x:auto"><table class="report-table" style="font-size:12px;margin-bottom:10px;min-width:920px">
       <thead><tr>
         <th style="background:#5C6BC0">A partir de</th>
-        <th style="background:#5C6BC0">Posto</th>
+        <th style="background:#5C6BC0">${V.Posto}</th>
         <th style="background:#5C6BC0">Função</th>
         <th style="background:#5C6BC0">Escala</th>
         <th style="background:#5C6BC0">Turno</th>
@@ -38322,7 +38472,7 @@ function renderHistoricoPostos(emp){
   el.innerHTML=`<div class="posto-hist-table">
     <table class="report-table" style="font-size:13px">
       <thead><tr>
-        <th style="background:var(--primary)">Posto</th>
+        <th style="background:var(--primary)">${V.Posto}</th>
         <th style="background:var(--primary)">Entrada</th>
         <th style="background:var(--primary)">Saída</th>
         <th style="background:var(--primary)">Observação</th>
@@ -38445,7 +38595,7 @@ function openTransferenciaModal(){
     `Lotação atual: ${lot.posto||'—'} · ${lot.cargo||emp.setor||'—'} · ${lot.escala||'—'}${lot.turnoNoturno?' (noturno)':''} · ${fmtMoney(lot.salarioBase||0)}`;
   // Novo posto (todos; "" = manter o atual)
   const sel=document.getElementById('transf-novo-posto');
-  sel.innerHTML='<option value="">— Manter posto atual —</option>';
+  sel.innerHTML=('<option value="">— Manter '+V.posto+' atual —</option>');
   // Transferir é ESCOLHA: só postos ativos (ninguém transfere para condomínio que saiu). #posto-inativo
   _postosEscolhiveis(null).forEach(p=>{
     const opt=document.createElement('option');
@@ -38699,17 +38849,17 @@ function confirmDeletePosto(id){
   const p=State.postos.find(x=>x.id===id); if(!p) return;
   const emUso=State.employees.some(e=>e.posto===p.razaoSocial);
   if(emUso){
-    toast(`Posto em uso por colaboradores — use "Desativar" (guarda o histórico) ou remova o vínculo antes de excluir.`,'error');
+    toast(`${V.Posto} em uso por colaboradores — use "Desativar" (guarda o histórico) ou remova o vínculo antes de excluir.`,'error');
     return;
   }
-  document.getElementById('confirm-message').textContent=`Excluir o posto "${p.razaoSocial}"?`;
+  document.getElementById('confirm-message').textContent=`Excluir o ${V.posto} "${p.razaoSocial}"?`;
   const btn=document.getElementById('confirm-ok-btn');
   btn.innerHTML='<i class="fa-solid fa-trash"></i> Excluir';
   btn.onclick=async()=>{
     await DB.remove('postos',id);
     Auth.log('POSTO_DELETED', null, p.razaoSocial);
     closeModal('modal-confirm');
-    toast('Posto excluído.','warning');
+    toast((V.Posto+' excluído.'),'warning');
   };
   document.getElementById('modal-confirm').classList.remove('hidden');
 }
@@ -40223,7 +40373,7 @@ function exportEscalas(format){
     const _statusLabel = {trabalho:'Trabalho',corrido:'Corrido',folga:'Folga',semreg:'s/ registro',atestado:'Atestado',abono:'Abono',cobertura:'Cobertura',ferias:'Férias'};
     const fam = escalaFamilia(emp.escala||'5x2A');
     bodyHtml += `<h2 style="color:#1a3a6b;font-size:14px;margin:14px 0 4px;page-break-after:avoid">${emp.nome}</h2>
-      <p style="font-size:11px;color:#444;margin:0 0 6px"><strong>Posto:</strong> ${posto} &nbsp;|&nbsp; <strong>Setor:</strong> ${emp.setor||'—'} &nbsp;|&nbsp; <strong>Escala:</strong> ${escalaLabel(emp.escala||'5x2A')}${emp.turnoNoturno?' (Noturno)':''}</p>
+      <p style="font-size:11px;color:#444;margin:0 0 6px"><strong>${V.Posto}:</strong> ${posto} &nbsp;|&nbsp; <strong>Setor:</strong> ${emp.setor||'—'} &nbsp;|&nbsp; <strong>Escala:</strong> ${escalaLabel(emp.escala||'5x2A')}${emp.turnoNoturno?' (Noturno)':''}</p>
       <table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:11px;margin-bottom:14px;page-break-inside:auto">
         <thead style="background:#1a3a6b;color:#fff"><tr>
           <th>Dia</th><th>Sem.</th><th>Status</th><th>Entrada</th><th>Início Ref.</th><th>Retorno Ref.</th><th>Saída</th>
@@ -40299,7 +40449,7 @@ const MODULOS_LABELS={
   ferias:          'Férias',
   rescisao:        'Rescisões',
   contabilidade:   'Contabilidade',
-  postos:          'Postos de Trabalho',
+  postos:          (V.Postos+' de Trabalho'),
   contratos:       'Administração',
   users:           'Usuários & Acessos',
   configuracoes:   'Configurações (Parâmetros Legais, etc.)',

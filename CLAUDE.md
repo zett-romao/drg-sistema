@@ -72,6 +72,30 @@ mesmo que pareça otimização. Antes de mexer em `analisarHorario`, `_horarioEs
 
 ---
 
+## 🏢 Kronos genérico — RAMO DE ATIVIDADE (04/12/2026) `#ramo-atividade`
+
+Dono: *"quero o kronos otimizado para atender todos os tipos de empresas, não somente portaria"*.
+Configurações › Dados da Empresa › **Ramo de atividade** (`empresa.ramo`; catálogo `RAMOS` no topo do `app.js`).
+
+- **Muda só TEXTO e LISTA SUGERIDA.** Dado gravado não muda de nome: `emp.posto`, `emp.setor`, coleção `postos`,
+  `postoId`, permissão `postos` continuam iguais. Prestadora diz "Posto"; os outros ramos dizem "Local/Locais"
+  (masculino de propósito: "Novo Local", "Local cadastrado" concordam sem mexer em frase nenhuma).
+- **Texto de tela com Posto/Postos/posto/postos no `app.js` usa `V.Posto`, `V.Postos`, `V.posto`, `V.postos`.**
+  Nunca escrever a palavra direto. `node tools/vocab-app.js` lista o que escapou; `--aplicar` converte.
+  `teste-ramo.js` reprova se sobrar alguma.
+- Texto fixo do `index.html` é traduzido em tempo de execução (`_vocColetar` guarda o HTML fixo no
+  DOMContentLoaded, antes de qualquer dado; nome de cliente tipo "Posto Ipiranga" nunca é traduzido).
+- Setores: lista da empresa (`empresa.setores`) ou do ramo, **mais todo setor já gravado** em colaborador.
+- Funções sugeridas da CCT: `_cctFuncoesDefault()` (portaria só para prestadora/condomínio).
+- Menu "Clientes D.R. Global" (contratos/faturamento) só para ramo **prestadora**; nas licenças vira "Clientes e Contratos".
+- Raiz (D.R. Global) sem ramo gravado = **prestadora** (igual a antes). Licença sem ramo = **serviços**.
+  Cadastro público (`cadastro.html`) manda o rótulo do ramo no "Tipo" → Worker grava em `empresa.descricao` →
+  `_ramo()` deduz pelo rótulo (manter os textos de `cadastro.html` iguais aos de `RAMOS`; o teste confere).
+- Trocar o ramo recarrega a página (menus e tabelas montados no carregamento pegam o vocabulário novo).
+- Ainda NÃO genérico (próximas etapas): `ponto.html`/`supervisor.html` (4 textos "Posto"), tabela CBO
+  (só funções de portaria/limpeza — códigos novos precisam ser conferidos no site oficial), modelos de escala
+  e o Painel do Operador (tipo da licença).
+
 ## Estrutura de arquivos
 
 ```

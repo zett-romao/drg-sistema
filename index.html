@@ -1900,9 +1900,8 @@
               <button class="btn btn-outline" onclick="exportLog()">
                 <i class="fa-solid fa-file-csv"></i> Exportar Log
               </button>
-              <button class="btn btn-outline" style="color:var(--danger);border-color:var(--danger)" onclick="confirmClearLog()">
-                <i class="fa-solid fa-trash"></i> Limpar
-              </button>
+              <!-- "Limpar" saiu (04/12/2026): o log é auditoria append-only (a regra do Firestore recusa apagar);
+                   o botão falhava calado. Para arquivar, use Exportar. #log-append-only -->
             </div>
           </div>
           <div class="card-body p0">
@@ -2456,6 +2455,23 @@
                 </div>
               </div>
               <div style="font-size:11px;color:#999;margin-top:4px">Define como o eSocial será entregue. O <b>motor de eventos</b> (folha → XML) é o mesmo nos dois caminhos. Exportar/transmitir vêm a seguir (Fase 3b/3c); a <b>classTrib</b> é exigida pelo S-1000 e pela checagem de prontidão.</div>
+            </div>
+            <!-- 🔌 Chave da TRANSMISSÃO PRÓPRIA (dono 04/12/2026: "mecanismo para ligar e desligar esta transmissão
+                 QUANDO EU deixar o contador externo"). Desligada = o contador transmite. #transmissao-chave -->
+            <div id="transm-box" style="margin-top:14px;padding:12px 14px;border:1px solid #CFD8DC;border-radius:10px;background:#FAFBFC">
+              <div style="font-weight:700;font-size:13px;margin-bottom:4px"><i class="fa-solid fa-plug" style="color:#1565C0"></i> Transmissão própria ao governo</div>
+              <div id="transm-status" style="font-size:12px;margin-bottom:8px"></div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;margin-bottom:8px">
+                <label class="checkbox-label"><input type="checkbox" id="transm-esocial"> <span>eSocial</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="transm-dctfweb"> <span>DCTFWeb</span></label>
+                <label class="checkbox-label"><input type="checkbox" id="transm-fgts"> <span>FGTS Digital</span></label>
+              </div>
+              <div class="form-group" style="max-width:340px;margin-bottom:8px"><label style="font-size:12px">Para LIGAR, digite <b>TRANSMITIR</b></label><input type="text" id="transm-confirma" autocomplete="off" placeholder="TRANSMITIR"></div>
+              <p id="transm-msg" class="form-msg" hidden></p>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">
+                <button type="button" class="btn btn-primary btn-sm" onclick="_transmSalvar(this,true)"><i class="fa-solid fa-toggle-on"></i> Ligar o que marquei</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="_transmSalvar(this,false)"><i class="fa-solid fa-toggle-off"></i> Desligar tudo (volta ao contador)</button>
+              </div>
             </div>
             <div style="display:flex;gap:8px;margin-top:12px">
               <button class="btn btn-primary btn-sm" onclick="salvarEncargosConfig()"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
@@ -8625,8 +8641,8 @@
 </script>
 
   <script src="folha-merge.js?v=20261130c"></script>
-  <script src="app.js?v=20261204k-ajuda"></script>
-  <script src="ajuda-central.js?v=20261204k-ajuda"></script>
+  <script src="app.js?v=20261204l-deleg"></script>
+  <script src="ajuda-central.js?v=20261204l-deleg"></script>
   <script src="contabil.js?v=20261204d-kc-menu"></script>
 </body>
 </html>

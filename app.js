@@ -2700,6 +2700,12 @@ function _renderUsrPermissoes(modules, perm){
     }
     return `<label class="checkbox-label"><input type="checkbox" name="usrmod" value="${mod}" ${checked}> <span>${MODULOS_LABELS[mod]}</span></label>`;
   }).join('');
+  // Só o master delega "Usuários & Acessos" — para o delegado a caixa fica travada. #usuarios-delegar
+  if(Auth.currentUser?.role!=='master'){
+    box.querySelectorAll('input[name="usrmod"][value="users"], input[data-usredit="users"]').forEach(i=>{
+      i.disabled=true; i.title='Só o master delega a gestão de usuários';
+    });
+  }
 }
 function _collectUsrPermissoes(){
   const modules={dashboard:true}, modulesPerm={};
@@ -2760,13 +2766,28 @@ function _setUsrRoleValue(role){
   sel.value=r;
 }
 
+// Gestão de usuários: o MASTER sempre; e quem o master DELEGOU (permissão "Usuários & Acessos" com
+// Editar). Dono 04/12/2026: "somente o master, mas ele pode delegar". O delegado NÃO mexe em master,
+// NÃO cria master, NÃO edita a si mesmo e NÃO repassa a permissão de usuários — só o master delega.
+// A mesma trava está no Worker (exigirGestorUsuarios). #usuarios-delegar
+function _podeGerirUsuarios(){
+  const u=Auth.currentUser; if(!u) return false;
+  if(u.role==='master') return true;
+  return !!getUserModules(u).users && canEditModule('users');
+}
+function _podeMexerNoUsuario(alvo){
+  const eu=Auth.currentUser; if(!eu || !_podeGerirUsuarios()) return false;
+  if(eu.role==='master') return true;
+  return !!alvo && alvo.role!=='master' && alvo.id!==eu.id && alvo.id!=='master-default';
+}
 function openUserModal(id=null){
-  if(Auth.currentUser?.role!=='master') return;
+  if(!_podeGerirUsuarios()){ toast('Só o master (ou quem ele delegou) gerencia usuários.','error'); return; }
+  if(id && !_podeMexerNoUsuario(Auth.users.find(u=>u.id===id))){ toast('Usuário master e o seu próprio usuário só o master edita.','error'); return; }
   // Atualizar opções de perfil com perfis customizados
   const roleSelect=document.getElementById('usr-role');
   roleSelect.innerHTML=`
     <option value="operador">Operador — só Folha de Ponto e Relatórios</option>
-    <option value="master">Master — Acesso Total</option>`;
+    ${Auth.currentUser?.role==='master'?'<option value="master">Master — Acesso Total</option>':''}`;
   (State.perfis||[]).forEach(p=>{
     const opt=document.createElement('option');
     opt.value='p_'+p.id; opt.textContent='Perfil: '+p.nome;
@@ -2839,8 +2860,8 @@ function _refreshUsrDeviceRow(){
 // Master libera um novo dispositivo pro usuário (zera o deviceId). No próximo
 // login, a máquina que ele usar vira a nova autorizada. #trava-dispositivo
 async function resetarDispositivoUsuario(id){
-  if(Auth.currentUser?.role!=='master') return;
   const u=Auth.users.find(x=>x.id===id); if(!u){ toast('Usuário não encontrado.','error'); return; }
+  if(!_podeMexerNoUsuario(u)){ toast('Só o master (ou quem ele delegou) zera dispositivos — e master só o master.','error'); return; }
   if(!confirm(`Zerar os dispositivos de "${u.username}"?\n\nTodas as máquinas registradas deixam de valer. Nos próximos logins, as máquinas que ele usar viram as novas autorizadas (até o limite).`)) return;
   try{
     const r=await _aprovacaoReq('/usuarios/salvar',{
@@ -3171,7 +3192,7 @@ function _descreverEdicaoUsuario(oldUser, oldMods, oldAcessoAtiva, novo){
 }
 
 async function saveUser(){
-  if(Auth.currentUser?.role!=='master') return;
+  if(!_podeGerirUsuarios()){ toast('Só o master (ou quem ele delegou) gerencia usuários.','error'); return; }
   const id=val('usr-id'), username=val('usr-username').toLowerCase().replace(/\s+/g,'.'),
         role=val('usr-role'), active=val('usr-active')==='true',
         password=val('usr-password'), confirmPw=val('usr-password-confirm'),
@@ -3197,6 +3218,15 @@ async function saveUser(){
   const _oldMods = _oldUser ? getUserModules(_oldUser) : {};
   const _oldAcessoAtiva = _oldUser ? !!_acessoNormalize((State.acessoUsuarios||{})[_oldUser.username]).ativa : false;
   const _novoPerm = role==='master' ? null : _collectUsrPermissoes();
+  // Delegado não cria master nem repassa a permissão de usuários (fica como estava). #usuarios-delegar
+  if(Auth.currentUser?.role!=='master'){
+    if(role==='master'){ setBtnLoading(btn,false,'<i class="fa-solid fa-floppy-disk"></i> Salvar'); toast('Só o master cria outro master.','error'); return; }
+    if(_novoPerm){
+      const _antes=((State.permissoesUsuarios||{})[username])||{};
+      _novoPerm.modules.users=!!(_antes.modules&&_antes.modules.users);
+      if(_antes.modulesPerm&&_antes.modulesPerm.users) _novoPerm.modulesPerm.users=_antes.modulesPerm.users; else delete _novoPerm.modulesPerm.users;
+    }
+  }
   try {
     const r=await _aprovacaoReq('/usuarios/salvar',{
       user:{ id:id||undefined, username, email, role, active, postosResponsavel, maxDispositivos, janelaNotif },
@@ -4842,7 +4872,7 @@ function renderUsersTable(){
                  :(_temPerm?'Personalizado':roleLabel(u.role)));
     const logToggle=u.role!=='master'&&isMaster?`<button class="btn-icon ${u.showLog?'btn-primary-icon':'btn-outline'}" onclick="toggleShowLog('${u.id}')" title="${u.showLog?'Revogar acesso ao log':'Dar acesso ao log'}"><i class="fa-solid fa-list-check"></i></button>`:'';
     // Arquivar só usuário INATIVO (não master, não padrão, não você mesmo); desarquivar sempre disponível no arquivado. #usuarios-arquivar
-    const podeArquivar=isMaster && !u.active && u.role!=='master' && u.id!=='master-default' && u.id!==Auth.currentUser?.id;
+    const podeArquivar=_podeMexerNoUsuario(u) && !u.active && u.role!=='master' && u.id!=='master-default' && u.id!==Auth.currentUser?.id;
     const arqBtn=ehArq
       ? `<button class="btn-icon btn-outline" onclick="desarquivarUsuario('${u.id}')" title="Desarquivar (volta pra lista)"><i class="fa-solid fa-box-open"></i></button>`
       : (podeArquivar?`<button class="btn-icon btn-outline" onclick="arquivarUsuario('${u.id}')" title="Arquivar (some da lista, sem excluir)"><i class="fa-solid fa-box-archive"></i></button>`:'');
@@ -4859,8 +4889,8 @@ function renderUsersTable(){
       <td><div class="actions-cell">
         ${logToggle}
         ${arqBtn}
-        <button class="btn-icon btn-warning-icon" onclick="openUserModal('${u.id}')" title="Editar"><i class="fa-solid fa-pencil"></i></button>
-        ${u.id!==Auth.currentUser?.id?`<button class="btn-icon btn-danger-icon" onclick="confirmDeleteUser('${u.id}')" title="Excluir"><i class="fa-solid fa-trash"></i></button>`:''}
+        ${_podeMexerNoUsuario(u)?`<button class="btn-icon btn-warning-icon" onclick="openUserModal('${u.id}')" title="Editar"><i class="fa-solid fa-pencil"></i></button>`:''}
+        ${u.id!==Auth.currentUser?.id && _podeMexerNoUsuario(u)?`<button class="btn-icon btn-danger-icon" onclick="confirmDeleteUser('${u.id}')" title="Excluir"><i class="fa-solid fa-trash"></i></button>`:''}
       </div></td>
     </tr>`;
   }).join('');
@@ -4877,8 +4907,8 @@ function toggleMostrarArquivados(){
   renderUsersTable();
 }
 async function arquivarUsuario(id){
-  if(Auth.currentUser?.role!=='master'){ toast('Só o Master pode arquivar usuários.','error'); return; }
   const u=Auth.users.find(x=>x.id===id); if(!u) return;
+  if(!_podeMexerNoUsuario(u)){ toast('Só o master (ou quem ele delegou) arquiva usuários.','error'); return; }
   if(u.active){ toast('Só dá pra arquivar usuário Inativo — inative-o antes (Editar).','warning'); return; }
   const map={...(State.usuariosArquivados||{})}; map[id]=true;
   try{
@@ -4890,7 +4920,7 @@ async function arquivarUsuario(id){
   }catch(e){ toast((e&&e.message)||'Erro ao arquivar.','error'); }
 }
 async function desarquivarUsuario(id){
-  if(Auth.currentUser?.role!=='master'){ toast('Só o Master pode desarquivar usuários.','error'); return; }
+  if(!_podeGerirUsuarios()){ toast('Só o master (ou quem ele delegou) desarquiva usuários.','error'); return; }
   const u=Auth.users.find(x=>x.id===id);
   const map={...(State.usuariosArquivados||{})}; delete map[id];
   try{
@@ -4904,6 +4934,7 @@ async function desarquivarUsuario(id){
 
 function confirmDeleteUser(id){
   const u=Auth.users.find(u=>u.id===id); if(!u) return;
+  if(!_podeMexerNoUsuario(u)){ toast('Só o master (ou quem ele delegou) exclui usuários — e master só o master.','error'); return; }
   if(u.id==='master-default'){ toast('O usuário padrão não pode ser removido.','warning'); return; }
   document.getElementById('confirm-message').textContent=`Excluir o usuário "${u.username}"?`;
   const btn=document.getElementById('confirm-ok-btn');
@@ -5435,17 +5466,10 @@ function exportLog(){
   toast('Log exportado em CSV.');
 }
 
+// O log de acessos é AUDITORIA append-only: a regra do Firestore recusa apagar (allow delete: if false).
+// O antigo "Limpar" falhava calado (regra nº 1). Agora explica e oferece exportar. #log-append-only
 function confirmClearLog(){
-  document.getElementById('confirm-message').textContent='Limpar todo o log de acessos?';
-  const btn=document.getElementById('confirm-ok-btn');
-  btn.innerHTML='<i class="fa-solid fa-trash"></i> Limpar Log';
-  btn.onclick=async()=>{
-    const ids=Auth.accessLog.map(e=>e.id);
-    await Promise.all(ids.map(id=>DB.remove('accessLog',id)));
-    closeModal('modal-confirm');
-    toast('Log limpo.','warning');
-  };
-  document.getElementById('modal-confirm').classList.remove('hidden');
+  toast('O log de acessos é a trilha de auditoria e não pode ser apagado. Use "Exportar Log" para guardar uma cópia.','info');
 }
 
 // ============================================
@@ -8908,6 +8932,7 @@ function _preencherEncargosConfig(){
   setVal('enc-fap', P.fap);
   setVal('enc-terceiros', P.terAliq);
   setVal('enc-esocial-modo', P.esocialModo);
+  try{ _transmRender(); }catch(_){}   // #transmissao-chave
   setVal('enc-classtrib', (State.empresa&&State.empresa.esocialClassTrib)||'');
   setVal('enc-contato-nome', (State.empresa&&State.empresa.esocialContatoNome)||'');
   setVal('enc-contato-cpf', (State.empresa&&State.empresa.esocialContatoCpf)||'');
@@ -8930,7 +8955,7 @@ async function salvarEncargosConfig(){
     encRatAliq:          num('enc-rat',1),
     encFapFator:         num('enc-fap',1)||1,
     encTerceirosAliq:    num('enc-terceiros',5.8),
-    esocialModo:         val('enc-esocial-modo')||'exportar',
+    esocialModo:         _transmModoPermitido(val('enc-esocial-modo')||'exportar'),
     esocialClassTrib:    val('enc-classtrib')||'',
     esocialContatoNome:  val('enc-contato-nome')||'',
     esocialContatoCpf:   _soDigitos(val('enc-contato-cpf')),
@@ -8942,6 +8967,53 @@ async function salvarEncargosConfig(){
     toast('Regime e encargos salvos!','success');
     renderContabilidade();
   }catch(e){ toast('Erro ao salvar encargos: '+e.message,'error'); }
+}
+// 🔌 CHAVE DA TRANSMISSÃO PRÓPRIA (dono 04/12/2026: "mecanismo para ligar e desligar esta transmissão
+// QUANDO EU deixar o contador externo"). empresa.transmissaoPropria = { esocial, dctfweb, fgtsDigital,
+// alteradoEm, alteradoPor }. Nasce DESLIGADA: o contador externo transmite. Só o master liga, digitando
+// TRANSMITIR; desligar é um clique. Enquanto o eSocial estiver desligado, o "Modo eSocial" fica preso em
+// "Exportar para o contador" (nada sai para o governo pelo Kronos). Todo envio futuro (etapa 6 do Kronos
+// Contábil) tem de consultar _transmLigada(tipo) antes de transmitir. #transmissao-chave
+function _transmCfg(){ return (State.empresa && State.empresa.transmissaoPropria) || {}; }
+function _transmLigada(tipo){ return !!_transmCfg()[tipo]; }
+function _transmModoPermitido(modo){
+  if(modo!=='exportar' && !_transmLigada('esocial')){
+    toast('Transmissão própria do eSocial está DESLIGADA — o modo ficou em "Exportar para o contador". Ligue a chave abaixo quando deixar o contador externo.','warning');
+    return 'exportar';
+  }
+  return modo;
+}
+function _transmRender(){
+  const c=_transmCfg();
+  const st=document.getElementById('transm-status'); if(!st) return;
+  [['transm-esocial','esocial'],['transm-dctfweb','dctfweb'],['transm-fgts','fgtsDigital']].forEach(([id,k])=>{ const el=document.getElementById(id); if(el) el.checked=!!c[k]; });
+  const lig=['esocial','dctfweb','fgtsDigital'].filter(k=>c[k]).map(k=>({esocial:'eSocial',dctfweb:'DCTFWeb',fgtsDigital:'FGTS Digital'})[k]);
+  st.innerHTML = lig.length
+    ? `<span style="color:#1B5E20;font-weight:700">🟢 LIGADA para: ${lig.join(', ')}</span>${c.alteradoEm?` <span style="color:#64748b">— por ${esc(c.alteradoPor||'—')} em ${formatDateBr(String(c.alteradoEm).slice(0,10))}</span>`:''}<br><span style="color:#E65100">O envio pelo próprio sistema é a etapa 6 do Kronos Contábil; enquanto ela não estiver pronta, continue conferindo a entrega no portal do governo.</span>`
+    : '<span style="color:#475569;font-weight:600">⚪ DESLIGADA — o contador externo transmite. O Kronos só gera e exporta.</span>';
+  const ehMaster=Auth.currentUser && Auth.currentUser.role==='master';
+  document.querySelectorAll('#transm-box input, #transm-box button').forEach(el=>{ el.disabled=!ehMaster; });
+  if(!ehMaster) st.innerHTML+='<br><span style="color:#64748b">Só o master liga ou desliga.</span>';
+}
+async function _transmSalvar(btn, ligar){
+  if(!(Auth.currentUser && Auth.currentUser.role==='master')){ drgMsg('transm-msg','erro','Só o master liga ou desliga a transmissão.'); return; }
+  const marc={ esocial:!!document.getElementById('transm-esocial')?.checked, dctfweb:!!document.getElementById('transm-dctfweb')?.checked, fgtsDigital:!!document.getElementById('transm-fgts')?.checked };
+  if(ligar){
+    if(!marc.esocial && !marc.dctfweb && !marc.fgtsDigital){ drgMsg('transm-msg','erro','Marque o que vai passar a transmitir (eSocial, DCTFWeb e/ou FGTS Digital).'); return; }
+    if((val('transm-confirma')||'').trim().toUpperCase()!=='TRANSMITIR'){ drgMsg('transm-msg','erro','Para ligar, digite TRANSMITIR no campo — isso confirma que o contador externo deixa de transmitir.'); return; }
+  }
+  const novo={ ...(ligar?marc:{esocial:false,dctfweb:false,fgtsDigital:false}), alteradoEm:new Date().toISOString(), alteradoPor:Auth.currentUser.username||'' };
+  await drgSubmit(btn, async()=>{
+    const dados={ transmissaoPropria:novo };
+    if(!novo.esocial && (State.empresa||{}).esocialModo && State.empresa.esocialModo!=='exportar') dados.esocialModo='exportar';   // desligou → volta ao contador
+    await DB.saveDoc('configuracoes','empresa',dados,true);
+    State.empresa={ ...EMPRESA_DEFAULTS, ...(State.empresa||{}), ...dados };
+    try{ Auth.log('TRANSMISSAO_PROPRIA', null, ligar?`Ligada: ${Object.keys(marc).filter(k=>marc[k]).join(', ')}`:'Desligada (volta ao contador externo)'); }catch(_){}
+    setVal('transm-confirma','');
+    if(dados.esocialModo) setVal('enc-esocial-modo','exportar');
+    _transmRender();
+    return ligar?'Transmissão própria ligada.':'Transmissão própria desligada — o contador externo volta a transmitir.';
+  }, { msg:'transm-msg' }).catch(()=>{});
 }
 function resetarEncargosConfig(){
   setVal('enc-regime', EMPRESA_DEFAULTS.regimeTributario);
@@ -10262,6 +10334,16 @@ function renderAlerts(){
   const el=document.getElementById('dashboard-alerts'); if(!el) return;
   const hoje=new Date(); hoje.setHours(0,0,0,0);
   const alerts=[];
+  // 📅 AGENDA ANUAL das tabelas legais (dono 04/12/2026: "coloque a agenda, mas, sendo o caso, quero opção
+  // de editar manualmente"). Virou o ano e a vigência em uso ainda é do ano anterior → alerta até chegar a
+  // tabela nova (publicada no tabelas-legais.json, aplicada sozinha) ou o master editar à mão. #tabelas-agenda
+  try{
+    const _vigTab=String((State.parametrosLegais||{}).vigencia||'');
+    const _anoTab=parseInt(_vigTab.slice(0,4))||0;
+    if(_anoTab && _anoTab<hoje.getFullYear()){
+      alerts.push(`<div class="alert-item" onclick="openParametrosLegais()" style="cursor:pointer"><div class="alert-icon" style="color:#E65100"><i class="fa-solid fa-scale-balanced"></i></div><div><div class="alert-nome">Tabelas legais de ${hoje.getFullYear()}</div><div class="alert-sub" style="color:#E65100;font-weight:600">Em uso ainda a vigência ${_vigTab.split('-').reverse().join('/')} — confira INSS, IRRF e salário mínimo de ${hoje.getFullYear()} e edite se for o caso (clique)</div></div></div>`);
+    }
+  }catch(_){}
   _expVerificarDecurso();
   State.employees.filter(e=>(e.status||'ativo')==='ativo').forEach(e=>{
     // Exame médico vencendo em até 30 dias
@@ -36899,7 +36981,7 @@ function printFolhaPonto(isPreview=false){
   const refNaoRendidaValorF=numVal('payroll-ref-nao-rendida-valor')||0;  // indenizatória (não-trib), soma só no líquido. #ref-nao-rendida
   // VT entra como CO-PARTICIPAÇÃO (menor entre 6% do salário e o custo do VT) —
   // o benefício segue pago à parte no cartão; só a co-part. desconta. #vt-coparticipacao
-  const vtCoPart=vtTotal>0?Math.min(+(salarioBase*0.06).toFixed(2), vtTotal):0;
+  const vtCoPart=vtTotal>0?Math.min(+(salarioBase*(_paramLegal('vtCoPartPerc')/100)).toFixed(2), vtTotal):0;   // % dos Parâmetros Legais (era 6% fixo). #vt-coparticipacao
   // Rubricas fixas p/ todos (Seguro de Vida etc.) — recomputadas do catálogo. #rubricas-fixas
   const _fixasFolha=_rubricasFixasColab(emp);
   const _ftF=_rubricasFixasTotais(_fixasFolha);
@@ -37349,7 +37431,7 @@ function _buildFolhaHtmlFromRecord(emp, p){
   // Boa Permanência (bonificacao) NÃO entra no líquido — é benefício pago no VR.
   // VT entra como CO-PARTICIPAÇÃO (menor entre 6% do salário e o custo do VT) —
   // o benefício segue pago à parte no cartão; só a co-part. desconta. #vt-coparticipacao
-  const vtCoPart        = vtTotal>0 ? Math.min(+((emp.salarioBase||0)*0.06).toFixed(2), vtTotal) : 0;
+  const vtCoPart        = vtTotal>0 ? Math.min(+((emp.salarioBase||0)*(_paramLegal('vtCoPartPerc')/100)).toFixed(2), vtTotal) : 0;   // % dos Parâmetros Legais. #vt-coparticipacao
   // Rubricas fixas p/ todos (Seguro de Vida etc.) — usa SÓ o snapshot; folhas antigas sem snapshot ficam intactas. #rubricas-fixas
   const _fixasRec=Array.isArray(p.rubricasFixas)?p.rubricasFixas:[];
   const _ftR=_rubricasFixasTotais(_fixasRec);

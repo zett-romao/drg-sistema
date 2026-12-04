@@ -57,3 +57,19 @@ jobs:
       # `continue-on-error`, NÃO transformar em aviso. Ver CLAUDE.md → "REGRAS TRAVADAS".
       - name: 🔒 Motor de escalas + janela de batida (regra travada)
         run: node teste-motor-escalas.js
+
+      # Demais testes do projeto (antes só rodavam à mão no `npm run check`).
+      - name: Excluir pagamento (teste-excluir-pagamento.js)
+        run: node teste-excluir-pagamento.js
+      - name: Faturar condomínios (teste-faturar-condominios.js)
+        run: node teste-faturar-condominios.js
+      - name: Importação do 13º (teste-dec13-import.js)
+        run: node teste-dec13-import.js
+      - name: Mescla de folha (teste-folha-merge.js)
+        run: node teste-folha-merge.js
+      # Kronos genérico: vocabulário por ramo + nenhum "Posto" escrito direto. #ramo-atividade
+      - name: Ramo de atividade (teste-ramo.js)
+        run: node teste-ramo.js
+      # Central de Ajuda: manual só cita telas que existem; rotas de suporte no Worker. #central-ajuda
+      - name: Central de Ajuda (teste-ajuda-central.js)
+        run: node teste-ajuda-central.js

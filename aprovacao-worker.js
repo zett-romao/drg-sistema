@@ -1292,8 +1292,20 @@ async function exigirMaster(auth, token){
   if (u.role !== 'master') return { erro: 'apenas o master pode gerir usuários' };
   return { user: u };
 }
+// Gestão de usuários: master OU quem o master delegou ("Usuários & Acessos" + Editar, na lista
+// própria configuracoes/permissoesUsuarios). Dono 04/12/2026: "somente o master, mas ele pode delegar".
+// O delegado não toca em master, não cria master e não edita a si mesmo. #usuarios-delegar
+async function exigirGestorUsuarios(auth, token){
+  const u = await fsFindUser(auth.uid, token);
+  if (!u) return { erro: 'usuário não encontrado' };
+  if (u.role === 'master') return { user: u, master: true };
+  const pu  = await fsGetDoc('configuracoes/permissoesUsuarios', token);
+  const meu = pu && pu[u.username];
+  const ok  = !!(meu && meu.modules && meu.modules.users) && !(meu.modulesPerm && meu.modulesPerm.users === 'view');
+  return ok ? { user: u, master: false } : { erro: 'apenas o master (ou quem ele delegou) pode gerir usuários' };
+}
 async function handleUsuariosListar(auth, token){
-  const m = await exigirMaster(auth, token);
+  const m = await exigirGestorUsuarios(auth, token);
   if (m.erro) return { ok:false, erro:m.erro };
   const lista = await fsListCollection('users', token);
   lista.forEach(u => { delete u.passwordHash; });
@@ -1329,7 +1341,7 @@ function _sanitizeJanelaNotif(v){
   return { ativa: !!v.ativa, dias, excecoes: { folga: !!ex.folga, foraJanela: !!ex.foraJanela, falta: !!ex.falta } };
 }
 async function handleUsuariosSalvar(auth, body, token){
-  const m = await exigirMaster(auth, token);
+  const m = await exigirGestorUsuarios(auth, token);
   if (m.erro) return { ok:false, erro:m.erro };
   const dados = body.user || {};
   const novaSenha = String(body.novaSenha || '');
@@ -1342,9 +1354,12 @@ async function handleUsuariosSalvar(auth, body, token){
     return { ok:false, erro:'já existe um usuário com esse nome' };
   if (todos.some(u => (u.email || '').toLowerCase() === email && u.id !== dados.id))
     return { ok:false, erro:'esse e-mail já está em uso por outro usuário' };
+  if (!m.master && dados.role === 'master') return { ok:false, erro:'só o master cria ou promove um master' };
   if (dados.id) {
     const ex = todos.find(u => u.id === dados.id);
     if (!ex) return { ok:false, erro:'usuário não encontrado' };
+    if (!m.master && (ex.role === 'master' || ex.id === m.user.id || ex.id === 'master-default'))
+      return { ok:false, erro:'usuário master e o seu próprio usuário só o master edita' };
     const role = dados.role || ex.role;
     const merged = { ...ex, username, email,
       role, active: dados.active !== false };
@@ -1383,9 +1398,13 @@ async function handleUsuariosSalvar(auth, body, token){
   return { ok:true, id };
 }
 async function handleUsuariosExcluir(auth, body, token){
-  const m = await exigirMaster(auth, token);
+  const m = await exigirGestorUsuarios(auth, token);
   if (m.erro) return { ok:false, erro:m.erro };
   const id = String(body.id || '');
+  if (!m.master) {
+    const alvo = await fsGetDoc('users/' + id, token);
+    if (!alvo || alvo.role === 'master') return { ok:false, erro:'só o master exclui um master' };
+  }
   if (!id)                    return { ok:false, erro:'id não informado' };
   if (id === 'master-default') return { ok:false, erro:'o usuário padrão não pode ser removido' };
   if (m.user.id === id)        return { ok:false, erro:'você não pode excluir o próprio usuário' };

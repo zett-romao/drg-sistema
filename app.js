@@ -313,18 +313,27 @@ const EMPRESA_DEFAULTS = {
 // quando a legislação muda, sem precisar mexer no código.
 const PARAMS_LEGAIS_DEFAULTS = {
   ano: 2026,
-  salarioMinimo: 1518.00,
-  inssTeto: 8157.41,
-  inss1Lim:1518.00, inss1Aliq:7.5,
-  inss2Lim:2793.88, inss2Aliq:9,
-  inss3Lim:4190.83, inss3Aliq:12,
-  inss4Lim:8157.41, inss4Aliq:14,
+  // 2026 — conferido contra os holerites do contador (nov/2026). #tabelas-2026
+  salarioMinimo: 1621.00,
+  inssTeto: 8475.55,
+  inss1Lim:1621.00, inss1Aliq:7.5,
+  inss2Lim:2902.84, inss2Aliq:9,
+  inss3Lim:4354.27, inss3Aliq:12,
+  inss4Lim:8475.55, inss4Aliq:14,
   irrfDedDependente: 189.59,
-  irrf1Lim:2259.20,
-  irrf2Lim:2826.65, irrf2Aliq:7.5,  irrf2Ded:169.44,
-  irrf3Lim:3751.05, irrf3Aliq:15,   irrf3Ded:381.44,
-  irrf4Lim:4664.68, irrf4Aliq:22.5, irrf4Ded:662.77,
-  irrf5Aliq:27.5,   irrf5Ded:896.00,
+  irrf1Lim:2428.80,
+  irrf2Lim:2826.65, irrf2Aliq:7.5,  irrf2Ded:182.16,
+  irrf3Lim:3751.05, irrf3Aliq:15,   irrf3Ded:394.16,
+  irrf4Lim:4664.68, irrf4Aliq:22.5, irrf4Ded:675.49,
+  irrf5Aliq:27.5,   irrf5Ded:908.73,
+  // Desconto simplificado mensal: a base do IRRF usa o MAIOR entre as deduções legais
+  // (INSS + dependentes + pensão + plano) e este valor. É o que o contador aplica. #irrf-simplificado
+  irrfDescSimplificado: 607.20,
+  // Redução da Lei 15.270/2025 (vigente desde jan/2026), sobre o rendimento tributável:
+  // até irrfRedLim → redução de até irrfRedMax (zera o imposto); até irrfRedTeto →
+  // redução = irrfRedConst − irrfRedFator × rendimento; acima → sem redução. #irrf-lei-15270
+  irrfRedLim: 5000.00, irrfRedTeto: 7350.00, irrfRedMax: 312.89,
+  irrfRedConst: 978.62, irrfRedFator: 0.133145,
   fgtsAliq:8, fgtsMulta40:40, fgtsMulta20:20,
   avisoBase:30, avisoPorAno:3, avisoMax:90
 };
@@ -434,6 +443,8 @@ function openParametrosLegais(restaurar){
     'pl-irrf3-lim':'irrf3Lim','pl-irrf3-aliq':'irrf3Aliq','pl-irrf3-ded':'irrf3Ded',
     'pl-irrf4-lim':'irrf4Lim','pl-irrf4-aliq':'irrf4Aliq','pl-irrf4-ded':'irrf4Ded',
     'pl-irrf5-aliq':'irrf5Aliq','pl-irrf5-ded':'irrf5Ded',
+    'pl-irrf-simpl':'irrfDescSimplificado','pl-irrf-red-lim':'irrfRedLim','pl-irrf-red-max':'irrfRedMax',
+    'pl-irrf-red-teto':'irrfRedTeto','pl-irrf-red-const':'irrfRedConst','pl-irrf-red-fator':'irrfRedFator',
     'pl-fgts-aliq':'fgtsAliq','pl-fgts-multa40':'fgtsMulta40','pl-fgts-multa20':'fgtsMulta20',
     'pl-aviso-base':'avisoBase','pl-aviso-ano':'avisoPorAno','pl-aviso-max':'avisoMax'
   };
@@ -457,6 +468,13 @@ async function saveParametrosLegais(){
     irrf3Lim:numVal('pl-irrf3-lim'), irrf3Aliq:numVal('pl-irrf3-aliq'), irrf3Ded:numVal('pl-irrf3-ded'),
     irrf4Lim:numVal('pl-irrf4-lim'), irrf4Aliq:numVal('pl-irrf4-aliq'), irrf4Ded:numVal('pl-irrf4-ded'),
     irrf5Aliq:numVal('pl-irrf5-aliq'), irrf5Ded:numVal('pl-irrf5-ded'),
+    // #irrf-simplificado #irrf-lei-15270 — vazio volta ao default (não grava 0 por engano)
+    irrfDescSimplificado:numVal('pl-irrf-simpl')||PARAMS_LEGAIS_DEFAULTS.irrfDescSimplificado,
+    irrfRedLim:numVal('pl-irrf-red-lim')||PARAMS_LEGAIS_DEFAULTS.irrfRedLim,
+    irrfRedMax:numVal('pl-irrf-red-max')||PARAMS_LEGAIS_DEFAULTS.irrfRedMax,
+    irrfRedTeto:numVal('pl-irrf-red-teto')||PARAMS_LEGAIS_DEFAULTS.irrfRedTeto,
+    irrfRedConst:numVal('pl-irrf-red-const')||PARAMS_LEGAIS_DEFAULTS.irrfRedConst,
+    irrfRedFator:numVal('pl-irrf-red-fator')||PARAMS_LEGAIS_DEFAULTS.irrfRedFator,
     fgtsAliq:numVal('pl-fgts-aliq'), fgtsMulta40:numVal('pl-fgts-multa40'), fgtsMulta20:numVal('pl-fgts-multa20'),
     avisoBase:parseInt(val('pl-aviso-base'))||30,
     avisoPorAno:parseInt(val('pl-aviso-ano'))||3,
@@ -654,11 +672,13 @@ async function salvarRegrasAdiantamento(){
 // ===== Parâmetros Legais (Configurações) — preenche os campos com os valores atuais
 // (empresa.parametrosLegais ou o default legal). #param-legal =====
 function renderParametrosLegais(){
-  ['tolDiaMin','tolBatidaMin','monitorFaltasMin','adNoturnoPerc','vtCoPartPerc','acumuloPerc','refNaoRendidaPerc','oj394Corte'].forEach(k=>{
+  ['tolDiaMin','tolBatidaMin','monitorFaltasMin','adNoturnoPerc','vtCoPartPerc','acumuloPerc','refNaoRendidaPerc','vrDescCctPerc','oj394Corte'].forEach(k=>{
     const el=document.getElementById('pl-'+k); if(el) el.value=_paramLegal(k);
   });
   const cb1=document.getElementById('pl-dsrHeBaseSabado'); if(cb1) cb1.checked=_paramLegal('dsrHeBaseSabado')!==false;
   const cb2=document.getElementById('pl-dsrHe12x36');      if(cb2) cb2.checked=_paramLegal('dsrHe12x36')===true;
+  const cbN=document.getElementById('pl-dsrNoturno');      if(cbN) cbN.checked=_paramLegal('dsrNoturno')!==false;      // #dsr-noturno
+  const cbN2=document.getElementById('pl-dsrNoturno12x36');if(cbN2) cbN2.checked=_paramLegal('dsrNoturno12x36')!==false;
   const cbAP=document.getElementById('pl-avisoAtrasoPush');  if(cbAP) cbAP.checked=_paramLegal('avisoAtrasoPush')!==false;   // #regra-ponto-he-atraso
   const cbAE=document.getElementById('pl-avisoAtrasoEmail'); if(cbAE) cbAE.checked=_paramLegal('avisoAtrasoEmail')===true;
 }
@@ -674,6 +694,9 @@ async function salvarParametrosLegais(){
     refNaoRendidaPerc:num('refNaoRendidaPerc',PARAM_LEGAL_DEFAULTS.refNaoRendidaPerc),
     dsrHeBaseSabado:  !!document.getElementById('pl-dsrHeBaseSabado')?.checked,
     dsrHe12x36:       !!document.getElementById('pl-dsrHe12x36')?.checked,
+    dsrNoturno:       !!document.getElementById('pl-dsrNoturno')?.checked,        // #dsr-noturno
+    dsrNoturno12x36:  !!document.getElementById('pl-dsrNoturno12x36')?.checked,
+    vrDescCctPerc:    num('vrDescCctPerc',    PARAM_LEGAL_DEFAULTS.vrDescCctPerc),  // #vr-desc-cct
     avisoAtrasoPush:  !!document.getElementById('pl-avisoAtrasoPush')?.checked,
     avisoAtrasoEmail: !!document.getElementById('pl-avisoAtrasoEmail')?.checked,
     oj394Corte:       val('pl-oj394Corte')||PARAM_LEGAL_DEFAULTS.oj394Corte,
@@ -6239,6 +6262,7 @@ function _reciboOficialLinhas(emp, p){
   if(heCorrido>0) linhas.push({cod:'0082', nome:'Horas Extras (Hora Corrida)', ref:heCorridoMin?heCorridoMin+' min':'—', pr:heCorrido, de:0});
   if((+p.dsrSobreHE||0)>0) linhas.push({cod:'0083', nome:'DSR sobre Horas Extras', ref:'—', pr:+p.dsrSobreHE, de:0});   // Súmula 172. #dsr-he
   if(an>0) linhas.push({cod:'0066', nome:'Adicional Noturno 20%',  ref:'—',                                  pr:an,  de:0});
+  if((+p.dsrNoturno||0)>0) linhas.push({cod:'0084', nome:'DSR sobre Adicional Noturno', ref:'—', pr:+p.dsrNoturno, de:0});   // reflexo DSR (Súmula 60 TST). #dsr-noturno
   if(ins>0) linhas.push({cod:'0099', nome:'Adicional Insalubridade '+grauInsal+'%', ref:grauInsal+'%',       pr:ins, de:0});
   if(acu>0) linhas.push({cod:'0103', nome:'Acúmulo de Função',     ref:'—',                                  pr:acu, de:0});
   if(outProv>0) linhas.push({cod:'0150', nome:'Outros Proventos',  ref:'—',                                  pr:outProv, de:0});
@@ -6262,6 +6286,8 @@ function _reciboOficialLinhas(emp, p){
   if(pensao>0)     linhas.push({cod:'0930', nome:'Pensão Alimentícia',       ref:'—',                                              pr:0, de:pensao});
   if(outDesc>0)    linhas.push({cod:'0960', nome:'Outros Descontos',         ref:'—',                                              pr:0, de:outDesc});
   if(emprest>0)    linhas.push({cod:'0961', nome:'Empréstimo / Consignado',  ref:'—',                                              pr:0, de:emprest});
+  // Co-participação do VR prevista na CCT — usa SÓ o snapshot salvo na folha (folhas antigas intactas). #vr-desc-cct
+  if((+p.vrDescCct||0)>0) linhas.push({cod:'0209', nome:'Desc. Vale Refeição (CCT)', ref:(p.vrDescCctPerc||_paramLegal('vrDescCctPerc'))+'%', pr:0, de:+p.vrDescCct});
   if(vt>0){
     // Co-participação CLT (Lei 7.418/85): desconta o MENOR entre 6% do salário-base
     // e o custo do VT. Antes descontava o VT cheio (passava do teto e anulava o
@@ -6287,8 +6313,8 @@ function _reciboOficialLinhas(emp, p){
   const baseINSS  = Math.max(0, totalPr - descFaltas - _fixProvNtrib - _refNR);  // proventos tributáveis (faltas/proporcional já descontados; ref. não rendida é indenizatória → fora da base)
   const baseFGTS  = baseINSS;
   // Base IRRF espelha calcIRRF: bruto - INSS - (dependentes × dedução) - pensão - plano de saúde (Lei 9.250/95). #fix-plano-irrf
-  const dedDep    = (parseInt(emp.dependentesIRRF||0)||0) * (_pl().irrfDedDependente||0);
-  const baseIRRF  = Math.max(0, baseINSS - inss - dedDep - pensao - plano);
+  // + desconto simplificado quando ele for maior que as deduções legais. #irrf-simplificado
+  const baseIRRF  = _irrfBase(baseINSS, parseInt(emp.dependentesIRRF||0)||0, pensao, plano, inss);
   return { linhas, totalPr, totalDe, liquido, baseINSS, baseFGTS, baseIRRF, fgtsDepositado: fgts };
 }
 
@@ -15190,7 +15216,9 @@ function calcINSS(bruto){
   let inss=0, ant=0;
   for(const f of faixas){
     if(cap<=ant) break;
-    inss+=(Math.min(cap,f.lim)-ant)*f.aliq;
+    // Centavos TRUNCADOS em cada faixa — mesmo critério do sistema do contador
+    // (conferido em 5 holerites de nov/2026; arredondar só no fim dava 1-2 centavos a mais). #inss-trunca-faixa
+    inss+=Math.floor(((Math.min(cap,f.lim)-ant)*f.aliq)*100+1e-6)/100;
     ant=f.lim;
   }
   return Math.round(inss*100)/100;
@@ -15206,14 +15234,28 @@ function calcIRRF(bruto, dependentes, pensao, planoSaude, inss){
   // Base IRRF = bruto - INSS - deduções por dependente - pensão alimentícia - plano de saúde
   // Plano de saúde (parte descontada do colaborador) é dedutível na base do IRRF
   // (Lei 9.250/95). Decisão do usuário 2026-06-03. #fix-plano-irrf
-  const dedDep=(dependentes||0)*pl.irrfDedDependente;
-  const base=Math.max(0, bruto-(inss||0)-dedDep-(pensao||0)-(planoSaude||0));
+  const base=_irrfBase(bruto, dependentes, pensao, planoSaude, inss);
   // Tabela progressiva IRRF
-  if(base<=pl.irrf1Lim) return 0;
-  if(base<=pl.irrf2Lim) return Math.max(0, Math.round((base*pl.irrf2Aliq/100-pl.irrf2Ded)*100)/100);
-  if(base<=pl.irrf3Lim) return Math.max(0, Math.round((base*pl.irrf3Aliq/100-pl.irrf3Ded)*100)/100);
-  if(base<=pl.irrf4Lim) return Math.max(0, Math.round((base*pl.irrf4Aliq/100-pl.irrf4Ded)*100)/100);
-  return Math.max(0, Math.round((base*pl.irrf5Aliq/100-pl.irrf5Ded)*100)/100);
+  let imposto;
+  if(base<=pl.irrf1Lim) imposto=0;
+  else if(base<=pl.irrf2Lim) imposto=base*pl.irrf2Aliq/100-pl.irrf2Ded;
+  else if(base<=pl.irrf3Lim) imposto=base*pl.irrf3Aliq/100-pl.irrf3Ded;
+  else if(base<=pl.irrf4Lim) imposto=base*pl.irrf4Aliq/100-pl.irrf4Ded;
+  else imposto=base*pl.irrf5Aliq/100-pl.irrf5Ded;
+  imposto=Math.max(0, imposto);
+  // Redução da Lei 15.270/2025 — calculada sobre o RENDIMENTO tributável (bruto), não sobre a base. #irrf-lei-15270
+  let reducao=0;
+  if(bruto<=(+pl.irrfRedLim||0)) reducao=Math.min(imposto, +pl.irrfRedMax||0);
+  else if(bruto<=(+pl.irrfRedTeto||0)) reducao=Math.max(0, (+pl.irrfRedConst||0)-(+pl.irrfRedFator||0)*bruto);
+  return Math.max(0, Math.round((imposto-reducao)*100)/100);
+}
+// Base do IRRF: rendimento − o MAIOR entre as deduções legais e o desconto simplificado. #irrf-simplificado
+function _irrfBase(bruto, dependentes, pensao, planoSaude, inss){
+  const pl=_pl();
+  // Plano de saúde (parte descontada do colaborador) é dedutível na base do IRRF
+  // (Lei 9.250/95). Decisão do usuário 2026-06-03. #fix-plano-irrf
+  const dedLegais=(inss||0)+(dependentes||0)*pl.irrfDedDependente+(pensao||0)+(planoSaude||0);
+  return Math.max(0, bruto-Math.max(dedLegais, +pl.irrfDescSimplificado||0));
 }
 
 // ============================================
@@ -17037,7 +17079,15 @@ function recalculate(){
       }
     }
     setVal('payroll-dsr-he', dsrSobreHE>0 ? dsrSobreHE.toFixed(2) : '0.00');
-    const totalBruto=remuneracao+heValEnc+heCorridoValor+dsrSobreHE+noturnoEnc+acumuloEnc+insalubEnc+outProv+_rfT.provTrib;
+    // DSR sobre adicional noturno (Súmula 60 TST): (noturno do mês ÷ dias úteis) × (domingos + feriados).
+    // Verba SALARIAL → entra no totalBruto. Ligável e com regra própria p/ 12x36. #dsr-noturno
+    let dsrNoturno = 0;
+    if(!isentoPonto && noturnoEnc>0 && _paramLegal('dsrNoturno')!==false && (!_is12x36DSR || _paramLegal('dsrNoturno12x36')!==false)){
+      const _udN=_diasUteisEDescansos(_mesR, _anoR, _locFeriadoEmp(emp));
+      if(_udN.uteis>0 && _udN.descansos>0) dsrNoturno = +(noturnoEnc/_udN.uteis*_udN.descansos).toFixed(2);
+    }
+    setVal('payroll-dsr-noturno', dsrNoturno>0 ? dsrNoturno.toFixed(2) : '0.00');
+    const totalBruto=remuneracao+heValEnc+heCorridoValor+dsrSobreHE+dsrNoturno+noturnoEnc+acumuloEnc+insalubEnc+outProv+_rfT.provTrib;
     const pensaoEnc  =emp.pensaoAlimenticia||0;
     const planoEnc   =emp.planoSaude||0;
     const inss=calcINSS(totalBruto);
@@ -17058,7 +17108,11 @@ function recalculate(){
     const _vtTotEnc=numVal('payroll-vt-total')||0;
     const vtCoPartEnc=_vtTotEnc>0?Math.min(+(salBase*(_paramLegal('vtCoPartPerc')/100)).toFixed(2), _vtTotEnc):0;
     const emprestEnc=numVal('payroll-emprestimo')||0;   // empréstimo/consignado — desconta do líquido. #planilha-contador
-    const totalLiqFinal=Math.max(0,totalBruto+_rfT.provNtrib+refNaoRendidaValor-inss-irrf-pensaoEnc-planoEnc-outDesc-emprestEnc-_rfT.desc-adiantEnc-atrasoEnc-descontoSaida-vtCoPartEnc);
+    // Co-participação do VR da CCT: % sobre o VR do mês (benefício pago à parte; aqui só o desconto). #vr-desc-cct
+    const _vrPercCct=+_paramLegal('vrDescCctPerc')||0;
+    const vrDescCct=_vrPercCct>0 ? +((numVal('payroll-vr-total')||0)*_vrPercCct/100).toFixed(2) : 0;
+    setVal('payroll-vr-desc-cct', vrDescCct>0 ? vrDescCct.toFixed(2) : '0.00');
+    const totalLiqFinal=Math.max(0,totalBruto+_rfT.provNtrib+refNaoRendidaValor-inss-irrf-pensaoEnc-planoEnc-outDesc-emprestEnc-vrDescCct-_rfT.desc-adiantEnc-atrasoEnc-descontoSaida-vtCoPartEnc);
     setVal('payroll-total-bruto',       totalBruto.toFixed(2));
     setVal('payroll-outros-proventos',  outProv.toFixed(2));
     setVal('payroll-outros-descontos',  outDesc.toFixed(2));
@@ -17244,6 +17298,8 @@ function loadPayrollRecord(id){
   setVal('payroll-he-corrido-detalhe', p.heCorridoDetalhe||'');
   setVal('payroll-he-corrido-valor',   p.heCorridoValor||'');
   setVal('payroll-dsr-he',             p.dsrSobreHE||'');
+  setVal('payroll-dsr-noturno',        p.dsrNoturno||'');   // #dsr-noturno
+  setVal('payroll-vr-desc-cct',        p.vrDescCct||'');    // #vr-desc-cct
   const emp=State.employees.find(e=>e.id===p.employeeId);
   if(emp) setVal('payroll-pix',emp.chavePix||'');
   onPayrollEmployeeChange();
@@ -17376,6 +17432,9 @@ async function savePayroll(){
     heCorridoDetalhe:isentoPontoSave?'':(val('payroll-he-corrido-detalhe')||''),
     heCorridoValor:  isentoPontoSave?0:(numVal('payroll-he-corrido-valor')||0),
     dsrSobreHE:      isentoPontoSave?0:(numVal('payroll-dsr-he')||0),   // reflexo DSR s/ HE (Súmula 172). #dsr-he
+    dsrNoturno:      isentoPontoSave?0:(numVal('payroll-dsr-noturno')||0),   // reflexo DSR s/ adicional noturno. #dsr-noturno
+    vrDescCct:       numVal('payroll-vr-desc-cct')||0,                    // snapshot do desconto VR da CCT. #vr-desc-cct
+    vrDescCctPerc:   +_paramLegal('vrDescCctPerc')||0,
     pdfName:State.currentPdfFile?State.currentPdfFile.name:(existing?existing.pdfName:''),
     // Encargos Legais
     totalBruto:          numVal('payroll-total-bruto')||0,
@@ -33038,7 +33097,13 @@ let HE_TOLERANCIA_DIA_MIN    = 10;
 const PARAM_LEGAL_DEFAULTS = {
   tolDiaMin: 10, tolBatidaMin: 5, monitorFaltasMin: 15,
   adNoturnoPerc: 20, vtCoPartPerc: 6, acumuloPerc: 20, refNaoRendidaPerc: 50,
-  dsrHeBaseSabado: true, dsrHe12x36: false, oj394Corte: '2023-03-20',
+  // 🔓 ALTERADA 04/12/2026 (dono: "o contador está certo"): o 12x36 PASSA a receber DSR s/ HE,
+  // como no holerite do contador. Original 03/06/2026: dsrHe12x36:false (12x36 fora do DSR).
+  dsrHeBaseSabado: true, dsrHe12x36: true, oj394Corte: '2023-03-20',
+  // DSR sobre adicional noturno (Súmula 60 TST) — mesma fórmula do DSR s/ HE. #dsr-noturno
+  dsrNoturno: true, dsrNoturno12x36: true,
+  // Desconto do VR previsto na CCT (% sobre o VR do mês), cód. 209 do contador. 0 = desliga. #vr-desc-cct
+  vrDescCctPerc: 20,
   avisoAtrasoPush: true, avisoAtrasoEmail: false,
 };
 function _paramLegal(key){
@@ -36036,6 +36101,8 @@ function printFolhaPonto(isPreview=false){
   const heCorridoMin=numVal('payroll-he-corrido-min')||0;
   const heCorridoValor=numVal('payroll-he-corrido-valor')||0;
   const dsrSobreHEF=numVal('payroll-dsr-he')||0;   // DSR s/ HE (Súmula 172). #dsr-he
+  const dsrNoturnoF=numVal('payroll-dsr-noturno')||0;   // DSR s/ adicional noturno. #dsr-noturno
+  const vrDescCctF=numVal('payroll-vr-desc-cct')||0;    // desconto VR da CCT. #vr-desc-cct
   const heCorridoDetalhe=val('payroll-he-corrido-detalhe')||'';
   const adNoturno=numVal('payroll-noturno')||0;
   const acumulo=numVal('payroll-acumulo')||0;
@@ -36064,8 +36131,8 @@ function printFolhaPonto(isPreview=false){
     ? `<tr><td class="fin-label">${esc(f.descricao)}</td><td class="fin-value">${fmtMoney(f.valor)}</td></tr>`
     : `<tr><td class="fin-label">${esc(f.descricao)}</td><td class="fin-value" style="color:#c0392b">${fmtMoney(f.valor)}</td></tr>`).join('');
   // VR/VA e Boa Permanência são benefícios pagos à parte — não somam no líquido
-  const totalLiquido=remuneracao+heValor+heCorridoValor+dsrSobreHEF+adNoturno+acumulo+insalubridade+outrosProvF+refNaoRendidaValorF+_ftF.provTrib+_ftF.provNtrib
-    -adiantamento-descontoAtraso-descontoSaida-inssDesc-irrfDesc-planoDesc-pensaoDesc-outrosDescF-emprestimoF-_ftF.desc-vtCoPart;
+  const totalLiquido=remuneracao+heValor+heCorridoValor+dsrSobreHEF+dsrNoturnoF+adNoturno+acumulo+insalubridade+outrosProvF+refNaoRendidaValorF+_ftF.provTrib+_ftF.provNtrib
+    -adiantamento-descontoAtraso-descontoSaida-inssDesc-irrfDesc-planoDesc-pensaoDesc-outrosDescF-emprestimoF-vrDescCctF-_ftF.desc-vtCoPart;
 
   // Posto do colaborador
   const posto=State.postos.find(p=>p.razaoSocial===emp.posto)||{razaoSocial:emp.posto||'—', endereco:'—'};
@@ -36372,6 +36439,9 @@ ${diasTrabalhados===0?`<div style="padding:16px;background:#FFF8E1;border:1px so
     <tr><td class="fin-label">Horas Extras (${heTotal})${val('payroll-he-destino')==='banco'?' <small style="color:#00897B">&rarr; banco de horas</small>':''}</td><td class="fin-value">${fmtMoney(heValor)}</td></tr>
     ${heCorridoValor>0?`<tr><td class="fin-label">HE Hora Corrida ${heCorridoDetalhe?`<small style="color:#7B1FA2">— ${heCorridoDetalhe}</small>`:''}</td><td class="fin-value">${fmtMoney(heCorridoValor)}</td></tr>`:''}
     ${dsrSobreHEF>0?`<tr><td class="fin-label">DSR sobre Horas Extras <small style="color:#1565C0">— Súmula 172</small></td><td class="fin-value">${fmtMoney(dsrSobreHEF)}</td></tr>`:''}
+    ${dsrNoturnoF>0?`<tr><td class="fin-label">DSR sobre Adicional Noturno <small style="color:#1565C0">— Súmula 60</small></td><td class="fin-value">${fmtMoney(dsrNoturnoF)}</td></tr>`:''}
+    ${vrDescCctF>0?`<tr><td class="fin-label">Desc. Vale Refeição (CCT)</td><td class="fin-value" style="color:#c0392b">(${fmtMoney(vrDescCctF)})</td></tr>`:''}
+    ${emprestimoF>0?`<tr><td class="fin-label">Empréstimo / Consignado</td><td class="fin-value" style="color:#c0392b">(${fmtMoney(emprestimoF)})</td></tr>`:''}
     ${adNoturno>0?`<tr><td class="fin-label">Adicional Noturno</td><td class="fin-value">${fmtMoney(adNoturno)}</td></tr>`:''}
     ${acumulo>0?`<tr><td class="fin-label">Acúmulo de Função (+20%)</td><td class="fin-value">${fmtMoney(acumulo)}</td></tr>`:''}
     ${insalubridade>0?`<tr><td class="fin-label">Insalubridade</td><td class="fin-value">${fmtMoney(insalubridade)}</td></tr>`:''}
@@ -36468,6 +36538,8 @@ function _buildFolhaHtmlFromRecord(emp, p){
   const _vtDiaDet       = (emp.valorDiarioVt||0);
   const heValor         = p.horasExtrasValor||0;
   const dsrSobreHER     = p.dsrSobreHE||0;   // DSR s/ HE (Súmula 172). #dsr-he
+  const dsrNoturnoR     = p.dsrNoturno||0;   // DSR s/ adicional noturno (já embutido no totalBruto). #dsr-noturno
+  const vrDescCctR      = p.vrDescCct||0;    // desconto VR da CCT (snapshot). #vr-desc-cct
   const heTotalHoras    = p.horasExtrasTotal||0;
   const hePerc          = p.horasExtrasPerc||50;
   const heTotal         = heTotalHoras>0?minutesToStr(Math.round(heTotalHoras*60)):'0';
@@ -36507,8 +36579,8 @@ function _buildFolhaHtmlFromRecord(emp, p){
   const _ftR=_rubricasFixasTotais(_fixasRec);
   // Na via totalBruto (registros novos), provTrib já está embutido em totalBrutoVal; soma só provNtrib.
   const totalLiquido    = totalBrutoVal>0
-    ? Math.max(0, totalBrutoVal+_ftR.provNtrib+refNaoRendidaValorR-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-_ftR.desc-adiantamento-descontoAtraso-descontoSaida-vtCoPart)
-    : Math.max(0, remuneracao+heValor+heCorridoValor+dsrSobreHER+adNoturno+acumulo+insalubridade+_ftR.provTrib+_ftR.provNtrib+refNaoRendidaValorR-adiantamento-descontoAtraso-descontoSaida-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-_ftR.desc-vtCoPart);
+    ? Math.max(0, totalBrutoVal+_ftR.provNtrib+refNaoRendidaValorR-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-vrDescCctR-_ftR.desc-adiantamento-descontoAtraso-descontoSaida-vtCoPart)
+    : Math.max(0, remuneracao+heValor+heCorridoValor+dsrSobreHER+dsrNoturnoR+adNoturno+acumulo+insalubridade+_ftR.provTrib+_ftR.provNtrib+refNaoRendidaValorR-adiantamento-descontoAtraso-descontoSaida-inssVal-irrfVal-pensaoVal-planoSaudeVal-outrosDescVal-emprestimoR-vrDescCctR-_ftR.desc-vtCoPart);
   const _fixasProvRowsRec=_fixasRec.filter(f=>f.tipo==='P').map(f=>`<tr><td class="fin-label">${esc(f.descricao)}</td><td class="fin-value">${fmtMoney(f.valor)}</td></tr>`).join('');
   const _fixasDescRowsRec=_fixasRec.filter(f=>f.tipo==='D').map(f=>`<tr><td class="fin-label">${esc(f.descricao)}</td><td class="fin-value" style="color:#c0392b">(${fmtMoney(f.valor)})</td></tr>`).join('');
 
@@ -36800,6 +36872,9 @@ ${diasTrabalhados===0?`<div style="padding:16px;background:#FFF8E1;border:1px so
       ${(p.heDestino==='banco'&&heTotalHoras>0)?`<tr><td class="fin-label">Horas Extras (${heTotal}) <small style="color:#00897B">&rarr; banco de horas</small></td><td class="fin-value">&mdash;</td></tr>`:''}
       ${heCorridoValor>0?`<tr><td class="fin-label">HE Hora Corrida ${heCorridoDetalhe?`<small style="color:#7B1FA2">— ${heCorridoDetalhe}</small>`:''}</td><td class="fin-value">${fmtMoney(heCorridoValor)}</td></tr>`:''}
       ${dsrSobreHER>0?`<tr><td class="fin-label">DSR sobre Horas Extras <small style="color:#1565C0">— Súmula 172</small></td><td class="fin-value">${fmtMoney(dsrSobreHER)}</td></tr>`:''}
+    ${dsrNoturnoR>0?`<tr><td class="fin-label">DSR sobre Adicional Noturno <small style="color:#1565C0">— Súmula 60</small></td><td class="fin-value">${fmtMoney(dsrNoturnoR)}</td></tr>`:''}
+    ${vrDescCctR>0?`<tr><td class="fin-label">Desc. Vale Refeição (CCT)</td><td class="fin-value" style="color:#c0392b">(${fmtMoney(vrDescCctR)})</td></tr>`:''}
+    ${emprestimoR>0?`<tr><td class="fin-label">Empréstimo / Consignado</td><td class="fin-value" style="color:#c0392b">(${fmtMoney(emprestimoR)})</td></tr>`:''}
       ${adNoturno>0?`<tr><td class="fin-label">Adicional Noturno</td><td class="fin-value">${fmtMoney(adNoturno)}</td></tr>`:''}
       ${acumulo>0?`<tr><td class="fin-label">Acúmulo de Função (+20%)</td><td class="fin-value">${fmtMoney(acumulo)}</td></tr>`:''}
       ${insalubridade>0?`<tr><td class="fin-label">Insalubridade</td><td class="fin-value">${fmtMoney(insalubridade)}</td></tr>`:''}

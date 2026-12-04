@@ -1323,6 +1323,8 @@
                     <span class="benefit-platform">calculados automaticamente</span>
                   </div>
                   <input type="hidden" id="payroll-dsr-he">
+                  <input type="hidden" id="payroll-dsr-noturno">
+                  <input type="hidden" id="payroll-vr-desc-cct">
                   <div class="form-row">
                     <div class="form-group">
                       <label>Total Bruto</label>
@@ -3172,7 +3174,9 @@
             </div>
             <div style="font-size:11px;font-weight:700;color:#7B1FA2;text-transform:uppercase;letter-spacing:.4px;margin:14px 0 8px"><i class="fa-solid fa-business-time"></i> Horas Extras &amp; Reflexos</div>
             <label class="checkbox-label" style="margin-bottom:8px"><input type="checkbox" id="pl-dsrHeBaseSabado" style="width:auto"> <span>DSR sobre HE: sábado conta como dia útil (divisor) <small style="color:#999">Lei 605/49</small></span></label>
-            <label class="checkbox-label" style="margin-bottom:8px"><input type="checkbox" id="pl-dsrHe12x36" style="width:auto"> <span>DSR sobre HE também no 12x36 <small style="color:#999">(descanso embutido — padrão: não)</small></span></label>
+            <label class="checkbox-label" style="margin-bottom:8px"><input type="checkbox" id="pl-dsrHe12x36" style="width:auto"> <span>DSR sobre HE também no 12x36 <small style="color:#999">(padrão: sim, como o contador)</small></span></label>
+            <label class="checkbox-label" style="margin-bottom:8px"><input type="checkbox" id="pl-dsrNoturno" style="width:auto"> <span>DSR sobre adicional noturno <small style="color:#999">Súmula 60 TST</small></span></label>
+            <label class="checkbox-label" style="margin-bottom:8px"><input type="checkbox" id="pl-dsrNoturno12x36" style="width:auto"> <span>DSR sobre adicional noturno também no 12x36</span></label>
             <div class="form-row">
               <div class="form-group"><label>Corte OJ 394 — reflexo nas verbas <small style="color:#999">modulação TST</small></label><input type="date" id="pl-oj394Corte"></div>
               <div class="form-group"></div>
@@ -3181,6 +3185,7 @@
             <div class="form-row">
               <div class="form-group"><label>Adicional noturno (%) <small style="color:#999">Art. 73</small></label><input type="number" id="pl-adNoturnoPerc" min="0" step="0.01"></div>
               <div class="form-group"><label>VT co-participação (%) <small style="color:#999">Lei 7.418</small></label><input type="number" id="pl-vtCoPartPerc" min="0" step="0.01"></div>
+              <div class="form-group"><label>Desconto do VR pela CCT (%) <small style="color:#999">0 = não desconta</small></label><input type="number" id="pl-vrDescCctPerc" min="0" step="0.01"></div>
             </div>
             <div class="form-row">
               <div class="form-group"><label>Acúmulo de função (%)</label><input type="number" id="pl-acumuloPerc" min="0" step="0.01"></div>
@@ -5762,6 +5767,18 @@
           <tr><td>5 — Acima</td><td style="color:#888;text-align:center">—</td><td><input type="number" id="pl-irrf5-aliq" step="0.01"></td><td><input type="number" id="pl-irrf5-ded" step="0.01"></td></tr>
         </tbody>
       </table>
+
+      <div class="divider"><span><i class="fa-solid fa-scale-balanced"></i> IRRF — desconto simplificado e redução (Lei 15.270/2025)</span></div>
+      <div class="form-row">
+        <div class="form-group form-group-sm"><label>Desconto simplificado mensal (R$)</label><input type="number" id="pl-irrf-simpl" step="0.01" placeholder="607.20" title="A base usa o MAIOR entre as deduções legais e este valor"></div>
+        <div class="form-group form-group-sm"><label>Isenção total até (R$)</label><input type="number" id="pl-irrf-red-lim" step="0.01" placeholder="5000.00"></div>
+        <div class="form-group form-group-sm"><label>Redução máxima (R$)</label><input type="number" id="pl-irrf-red-max" step="0.01" placeholder="312.89"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group form-group-sm"><label>Redução parcial até (R$)</label><input type="number" id="pl-irrf-red-teto" step="0.01" placeholder="7350.00"></div>
+        <div class="form-group form-group-sm"><label>Redução = constante (R$)</label><input type="number" id="pl-irrf-red-const" step="0.01" placeholder="978.62"></div>
+        <div class="form-group form-group-sm"><label>− fator × rendimento</label><input type="number" id="pl-irrf-red-fator" step="0.000001" placeholder="0.133145"></div>
+      </div>
 
       <div class="divider"><span><i class="fa-solid fa-percent"></i> FGTS</span></div>
       <div class="form-row">
@@ -8553,7 +8570,7 @@
 </script>
 
   <script src="folha-merge.js?v=20261130c"></script>
-  <script src="app.js?v=20261201a-usr-link"></script>
+  <script src="app.js?v=20261204a-irrf2026-dsrnot-vrcct"></script>
   <script src="contabil.js?v=20261203h-kc-regua"></script>
 </body>
 </html>

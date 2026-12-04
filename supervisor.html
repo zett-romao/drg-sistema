@@ -275,6 +275,21 @@ function dbCol(name){
     : _fs.collection(name);
 }
 
+// Kronos genérico (#ramo-atividade): "Posto" só para prestadora de serviço (portaria/facilities); os outros
+// ramos dizem "Local". Mesma regra do _ramo() do app.js. Sem permissão de ler a configuração (o colaborador
+// não lê configuracoes/empresa), vale o último rótulo visto no aparelho ou: raiz = Posto, licença = Local.
+const _ROTULOS_PRESTA = ['Portaria', 'Facilities, portaria, limpeza e terceirização'];
+let _rotPosto = (()=>{ try{ return localStorage.getItem('kronos_rotulo_posto') || (_tenantId ? 'Local' : 'Posto'); }catch(_){ return _tenantId ? 'Local' : 'Posto'; } })();
+async function _carregarRotuloPosto(){
+  try{
+    const s = await dbCol('configuracoes').doc('empresa').get(); if(!s.exists) return;
+    const e = s.data() || {};
+    const presta = e.ramo ? e.ramo === 'prestadora' : (!_tenantId || _ROTULOS_PRESTA.includes(String(e.descricao||'').trim()));
+    _rotPosto = presta ? 'Posto' : 'Local';
+    try{ localStorage.setItem('kronos_rotulo_posto', _rotPosto); }catch(_){}
+  }catch(_){ /* sem permissão: fica o rótulo do aparelho */ }
+}
+
 // ─── ESTADO ────────────────────────────────────────────────────────────────
 let currentUser     = null;     // dados do supervisor logado
 let employeesCache  = [];       // colaboradores (carregados na entrada)
@@ -513,6 +528,7 @@ async function doLogin(){
     // porque as Rules exigem usuario autenticado para acessar a colecao).
     await firebase.auth().signInWithCustomToken(data.customToken);
     currentUser = data.user;
+    _carregarRotuloPosto();   // #ramo-atividade
     // Trava de HORÁRIO DE ACESSO (por usuário; Master nunca) — bloqueia o login fora da janela. #acesso-horario
     if(!(await _checarAcessoHorarioSup())){
       try{ await firebase.auth().signOut(); }catch(_){}
@@ -926,7 +942,7 @@ function _cardPedido(p){
       <div class="card-head">
         <div style="flex:1;min-width:0">
           <div class="card-nome">${(p.employeeNome||'—').replace(/</g,'&lt;')}</div>
-          <div class="card-reg">Matrícula ${matricula}${(_empSup&&_empSup.posto) ? ' · Posto '+String(_empSup.posto).replace(/</g,'&lt;') : ''} ${p.employeeCpf ? '· CPF '+p.employeeCpf : ''}</div>
+          <div class="card-reg">Matrícula ${matricula}${(_empSup&&_empSup.posto) ? ' · '+_rotPosto+' '+String(_empSup.posto).replace(/</g,'&lt;') : ''} ${p.employeeCpf ? '· CPF '+p.employeeCpf : ''}</div>
         </div>
         <span class="card-tag ${ehFolga?'folga':''}">${tag}</span>
       </div>
@@ -1452,7 +1468,7 @@ function buscarPorMatricula(){
     <div class="br-nome">${emp.nome||'—'}</div>
     <div class="br-info">
       Matricula ${emp.registro?String(emp.registro).padStart(4,'0'):'—'} · ${emp.cargo||'—'}<br>
-      Posto ${emp.posto||'—'} · ${emp.status==='ativo'?'Ativo':emp.status||'—'}
+      ${_rotPosto} ${emp.posto||'—'} · ${emp.status==='ativo'?'Ativo':emp.status||'—'}
     </div>
   </div>`;
   // Ajuste de QUALQUER dia, mesmo sem pedido pendente — é o que evita ter que abrir a
@@ -1493,6 +1509,7 @@ window.addEventListener('load', async () => {
       if(saved){
         try{
           currentUser = JSON.parse(saved);
+          _carregarRotuloPosto();   // #ramo-atividade
           // Trava de HORÁRIO DE ACESSO no reload (encerra se já estiver fora da janela). #acesso-horario
           if(!(await _checarAcessoHorarioSup())){
             alert('Acesso permitido apenas '+_acessoRegraLabelSup(_acessoRegraSup)+'. Fora desse horário o app fica bloqueado.');

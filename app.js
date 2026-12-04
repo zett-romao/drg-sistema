@@ -31888,12 +31888,28 @@ const CARGO_CBO = [
   { cbo:'517425', titulo:'Fiscal de loja',         termos:['fiscal de loja','fiscal de piso'] },
   { cbo:'514120', titulo:'Zelador de edifício',    termos:['zelador','zeladora','zelador de edificio','zeladoria'] },
   { cbo:'514320', titulo:'Faxineiro',              termos:['faxineiro','faxineira','auxiliar de limpeza','auxiliar de servicos gerais','auxiliar de servico geral','servicos gerais','servico geral','asg','servente','servente de limpeza','auxiliar de limpeza e conservacao','limpeza'] },
+  // Kronos genérico (#ramo-atividade, 04/12/2026): funções de outros ramos. Cada código conferido em fonte pública da
+  // CBO 2002 antes de entrar; os que não deu para confirmar (gerente de loja, almoxarife, motorista de carro) ficaram fora.
+  // exato:true = só casa o nome exato (sem palpite parcial: "vendedor externo" ou "recepcionista de portaria" têm outro CBO).
+  { cbo:'521110', titulo:'Vendedor de comércio varejista', exato:true, termos:['vendedor','vendedora','vendedor de loja','vendedor interno','consultor de vendas','vendedor de comercio varejista'] },
+  { cbo:'421125', titulo:'Operador de caixa',      exato:true, termos:['operador de caixa','operadora de caixa','caixa de loja','caixa de supermercado','caixa'] },
+  { cbo:'521125', titulo:'Repositor de mercadorias', exato:true, termos:['repositor','repositora','repositor de mercadorias','repositor de supermercado'] },
+  { cbo:'411010', titulo:'Assistente administrativo', exato:true, termos:['assistente administrativo','assistente administrativa','assistente de escritorio'] },
+  { cbo:'411005', titulo:'Auxiliar de escritório', exato:true, termos:['auxiliar de escritorio','auxiliar administrativo','auxiliar administrativa','escriturario','escrituraria'] },
+  { cbo:'422105', titulo:'Recepcionista, em geral', exato:true, termos:['recepcionista','recepcionista em geral','atendente de recepcao'] },
+  { cbo:'513205', titulo:'Cozinheiro geral',       termos:['cozinheiro','cozinheira','cozinheiro geral','cozinheiro de restaurante','merendeira','merendeiro'] },
+  { cbo:'513505', titulo:'Auxiliar nos serviços de alimentação', exato:true, termos:['auxiliar de cozinha','ajudante de cozinha','auxiliar nos servicos de alimentacao'] },
+  { cbo:'513405', titulo:'Garçom',                 exato:true, termos:['garcom','garconete','garcon','atendente de mesa'] },
+  { cbo:'322205', titulo:'Técnico de enfermagem',  exato:true, termos:['tecnico de enfermagem','tecnica de enfermagem','tecnico em enfermagem','tecnica em enfermagem'] },
+  { cbo:'223505', titulo:'Enfermeiro',             exato:true, termos:['enfermeiro','enfermeira'] },
+  { cbo:'784205', titulo:'Alimentador de linha de produção', exato:true, termos:['alimentador de linha de producao','auxiliar de linha de producao','auxiliar de producao','ajudante de producao'] },
+  { cbo:'782510', titulo:'Motorista de caminhão',  exato:true, termos:['motorista de caminhao','caminhoneiro','motorista carreteiro'] },
 ];
 function _normCargo(s){ return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim(); }
 function _buscarCboPorFuncao(cargo){
   const n=_normCargo(cargo); if(!n) return null;
   for(const c of CARGO_CBO){ if(c.termos.some(t=>t===n)) return c; }              // match exato
-  for(const c of CARGO_CBO){ if(c.termos.some(t=>n.includes(t)||t.includes(n))) return c; } // parcial
+  for(const c of CARGO_CBO){ if(!c.exato && c.termos.some(t=>n.includes(t)||t.includes(n))) return c; } // parcial (só a tabela de portaria/limpeza)
   return null;
 }
 function _abrirBuscaCbo(){

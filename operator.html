@@ -320,7 +320,7 @@
       <div class="form-row">
         <div class="form-group">
           <label>Nome da Empresa *</label>
-          <input type="text" id="mt-nome" placeholder="Ex: Condomínio Alfa">
+          <input type="text" id="mt-nome" placeholder="Ex: Empresa Exemplo Ltda">
         </div>
         <div class="form-group" style="flex:0 0 180px">
           <label>CNPJ *</label>
@@ -330,12 +330,23 @@
       <div class="form-row">
         <div class="form-group">
           <label>Tipo</label>
+          <!-- Ramo de atividade (mesmos rótulos de RAMOS no app.js e do cadastro.html). #ramo-atividade -->
           <select id="mt-tipo">
-            <option value="Portaria">Portaria</option>
-            <option value="Condomínio">Condomínio</option>
-            <option value="Imobiliária">Imobiliária</option>
-            <option value="Corretor">Corretor</option>
-            <option value="Outros">Outros</option>
+            <option value="Comércio e varejo">Comércio e varejo</option>
+            <option value="Serviços e escritórios">Serviços e escritórios</option>
+            <option value="Indústria">Indústria</option>
+            <option value="Saúde, clínicas e laboratórios">Saúde, clínicas e laboratórios</option>
+            <option value="Bares, restaurantes e alimentação">Bares, restaurantes e alimentação</option>
+            <option value="Facilities, portaria, limpeza e terceirização">Facilities, portaria, limpeza e terceirização</option>
+            <option value="Condomínio (empregador direto)">Condomínio (empregador direto)</option>
+            <option value="Outro ramo">Outro ramo</option>
+            <optgroup label="Tipos antigos">
+              <option value="Portaria">Portaria</option>
+              <option value="Condomínio">Condomínio</option>
+              <option value="Imobiliária">Imobiliária</option>
+              <option value="Corretor">Corretor</option>
+              <option value="Outros">Outros</option>
+            </optgroup>
           </select>
         </div>
         <div class="form-group">
@@ -861,7 +872,7 @@ function openAddTenant() {
   document.getElementById('mt-id').value          = '';
   document.getElementById('mt-nome').value        = '';
   document.getElementById('mt-cnpj').value        = '';
-  document.getElementById('mt-tipo').value        = 'Portaria';
+  document.getElementById('mt-tipo').value        = 'Serviços e escritórios';
   document.getElementById('mt-plano').value       = 'trial';
   document.getElementById('mt-status').value      = 'trial';
   document.getElementById('mt-mensalidade').value = '';
@@ -1164,7 +1175,7 @@ function openManageTenant(id) {
 function openAddTenant() {
   document.getElementById('modal-tenant-title').innerHTML = '<i class="fa-solid fa-plus"></i> Novo Tenant';
   ['mt-id','mt-nome','mt-cnpj','mt-mensalidade','mt-tel','mt-email','mt-msg-bloqueio','mt-obs'].forEach(fid=>{ document.getElementById(fid).value=''; });
-  document.getElementById('mt-tipo').value   = 'Portaria';
+  document.getElementById('mt-tipo').value   = 'Serviços e escritórios';
   document.getElementById('mt-plano').value  = 'trial';
   document.getElementById('mt-status').value = 'trial';
   const d = new Date(); d.setDate(d.getDate()+30);

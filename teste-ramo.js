@@ -70,6 +70,18 @@ const opcoes = [...cad.matchAll(/<option value="([^"]+)">/g)].map(m => m[1]);
 const rotulos = Object.values(montar().RAMOS).map(r => r.label);
 checa(rotulos.every(r => opcoes.includes(r)), 'cadastro.html tem todos os ramos do catálogo, com o texto igual');
 
+// 6b. O Painel do Operador oferece os mesmos ramos no "Tipo" da licença.
+const op = fs.readFileSync(path.join(__dirname, 'operator.html'), 'utf8');
+checa(rotulos.every(r => op.includes(`<option value="${r}">`)), 'operator.html tem todos os ramos do catálogo');
+
+// 6c. CBO dos outros ramos: casa o nome exato e não chuta parcial; a tabela de portaria segue igual.
+const iniB = src.indexOf('const CARGO_CBO = ['), fimB = src.indexOf('function _abrirBuscaCbo');
+const cbo = new Function(src.slice(iniB, fimB) + ';return _buscarCboPorFuncao;')();
+const c = s => (cbo(s) || {}).cbo || null;
+checa(c('Vendedor') === '521110' && c('Operador de Caixa') === '421125' && c('Técnico de Enfermagem') === '322205' && c('Garçom') === '513405', 'CBO: vendedor, caixa, técnico de enfermagem, garçom');
+checa(c('Vendedor Externo') === null && c('Recepcionista de Portaria') === null, 'CBO novo não chuta por nome parecido');
+checa(c('Porteiro de condomínio') === '517410' && c('Auxiliar de Limpeza') === '514320' && c('Zelador') === '514120', 'CBO de portaria/limpeza inalterado (inclusive o parcial)');
+
 // 7. Nenhum texto de tela com "Posto" ficou fora do vocabulário.
 const { execFileSync } = require('child_process');
 const saida = execFileSync(process.execPath, [path.join(__dirname, 'tools', 'vocab-app.js')], { encoding: 'utf8' });

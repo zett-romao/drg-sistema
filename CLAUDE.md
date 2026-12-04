@@ -92,9 +92,11 @@ Configurações › Dados da Empresa › **Ramo de atividade** (`empresa.ramo`; 
   Cadastro público (`cadastro.html`) manda o rótulo do ramo no "Tipo" → Worker grava em `empresa.descricao` →
   `_ramo()` deduz pelo rótulo (manter os textos de `cadastro.html` iguais aos de `RAMOS`; o teste confere).
 - Trocar o ramo recarrega a página (menus e tabelas montados no carregamento pegam o vocabulário novo).
-- Ainda NÃO genérico (próximas etapas): `ponto.html`/`supervisor.html` (4 textos "Posto"), tabela CBO
-  (só funções de portaria/limpeza — códigos novos precisam ser conferidos no site oficial), modelos de escala
-  e o Painel do Operador (tipo da licença).
+- **Etapa 2 (04/12/2026):** `ponto.html`/`supervisor.html` dizem `_rotPosto` ("Posto" só prestadora; o colaborador
+  não lê `configuracoes/empresa`, então vale o último rótulo do aparelho, ou raiz=Posto/licença=Local). Tabela CBO ganhou
+  13 funções de outros ramos com `exato:true` (sem palpite parcial; cada código conferido em fonte pública da CBO 2002 —
+  141410, 414105 e 782305 NÃO conferidos, ficaram fora). Painel do Operador oferece os ramos no "Tipo" da licença.
+- Escalas não tinham nada de portaria (nenhuma regra depende do nome do setor) — nada a mudar.
 
 ## Estrutura de arquivos
 

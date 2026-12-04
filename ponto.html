@@ -609,6 +609,21 @@ function dbCol(name) {
     ? _fs.collection('tenants').doc(_tenantId).collection(name)
     : _fs.collection(name);
 }
+
+// Kronos genérico (#ramo-atividade): "Posto" só para prestadora de serviço (portaria/facilities); os outros
+// ramos dizem "Local". Mesma regra do _ramo() do app.js. Sem permissão de ler a configuração (o colaborador
+// não lê configuracoes/empresa), vale o último rótulo visto no aparelho ou: raiz = Posto, licença = Local.
+const _ROTULOS_PRESTA = ['Portaria', 'Facilities, portaria, limpeza e terceirização'];
+let _rotPosto = (()=>{ try{ return localStorage.getItem('kronos_rotulo_posto') || (_tenantId ? 'Local' : 'Posto'); }catch(_){ return _tenantId ? 'Local' : 'Posto'; } })();
+async function _carregarRotuloPosto(){
+  try{
+    const s = await dbCol('configuracoes').doc('empresa').get(); if(!s.exists) return;
+    const e = s.data() || {};
+    const presta = e.ramo ? e.ramo === 'prestadora' : (!_tenantId || _ROTULOS_PRESTA.includes(String(e.descricao||'').trim()));
+    _rotPosto = presta ? 'Posto' : 'Local';
+    try{ localStorage.setItem('kronos_rotulo_posto', _rotPosto); }catch(_){}
+  }catch(_){ /* sem permissão: fica o rótulo do aparelho */ }
+}
 // Storage com namespace do tenant (igual dbCol): raiz = plano, tenant = tenants/{id}/... #multitenant-storage
 function _storageRef(path){
   const s = firebase.storage();
@@ -755,6 +770,7 @@ async function doLogin() {
     // Inclui horários e info de escala — necessario pra TRAVA de disciplina
     // de horario (5min tolerancia) e deteccao de dia de folga funcionarem.
     currentEmp = data.emp;
+    _carregarRotuloPosto();   // #ramo-atividade
     localStorage.setItem('drg_ponto_emp', JSON.stringify({
       id:          data.emp.id,
       nome:        data.emp.nome,
@@ -869,6 +885,7 @@ window.addEventListener('load', async () => {
         return;
       }
       currentEmp = parsed;
+      _carregarRotuloPosto();   // #ramo-atividade
       const fbUser = await _authReady;
       // Se a sessão Firebase morreu mas o localStorage continua, força re-login
       // (sem auth nenhuma, as queries ao Firestore vão falhar). Offline a sessão
@@ -2978,7 +2995,7 @@ function _renderConferenciaFolha(p){
       <div><strong>Colaborador:</strong> ${dt.nome || '—'}</div>
       <div><strong>CPF:</strong> ${dt.cpf || '—'}</div>
       <div><strong>Cargo:</strong> ${dt.cargo || '—'}</div>
-      <div><strong>Posto:</strong> ${dt.posto || '—'}</div>
+      <div><strong>${_rotPosto}:</strong> ${dt.posto || '—'}</div>
     </div>
     <hr style="margin:14px 0;border:none;border-top:1px solid #E0E0E0">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;font-size:13px">
@@ -3391,7 +3408,7 @@ function _construirHtmlFolhaAssinada(p, snapshot, hash, assinadoEm){
 <div class="info">
   <div><strong>Colaborador:</strong> ${dt.nome||'—'}</div>
   <div><strong>CPF:</strong> ${dt.cpf||'—'} &middot; <strong>Cargo:</strong> ${dt.cargo||'—'}</div>
-  <div><strong>Posto:</strong> ${dt.posto||'—'}</div>
+  <div><strong>${_rotPosto}:</strong> ${dt.posto||'—'}</div>
   <div><strong>Competência:</strong> ${mes} / ${p.ano} (${compIni} → ${compFim})</div>
 </div>
 <h2>Resumo do mês</h2>

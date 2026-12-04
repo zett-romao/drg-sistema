@@ -679,6 +679,7 @@ function renderParametrosLegais(){
   const cb2=document.getElementById('pl-dsrHe12x36');      if(cb2) cb2.checked=_paramLegal('dsrHe12x36')===true;
   const cbN=document.getElementById('pl-dsrNoturno');      if(cbN) cbN.checked=_paramLegal('dsrNoturno')!==false;      // #dsr-noturno
   const cbN2=document.getElementById('pl-dsrNoturno12x36');if(cbN2) cbN2.checked=_paramLegal('dsrNoturno12x36')!==false;
+  const cbMC=document.getElementById('pl-dsrBaseMesCivil'); if(cbMC) cbMC.checked=_paramLegal('dsrBaseMesCivil')!==false;   // #dsr-mes-civil
   const cbAP=document.getElementById('pl-avisoAtrasoPush');  if(cbAP) cbAP.checked=_paramLegal('avisoAtrasoPush')!==false;   // #regra-ponto-he-atraso
   const cbAE=document.getElementById('pl-avisoAtrasoEmail'); if(cbAE) cbAE.checked=_paramLegal('avisoAtrasoEmail')===true;
 }
@@ -696,6 +697,7 @@ async function salvarParametrosLegais(){
     dsrHe12x36:       !!document.getElementById('pl-dsrHe12x36')?.checked,
     dsrNoturno:       !!document.getElementById('pl-dsrNoturno')?.checked,        // #dsr-noturno
     dsrNoturno12x36:  !!document.getElementById('pl-dsrNoturno12x36')?.checked,
+    dsrBaseMesCivil:  !!document.getElementById('pl-dsrBaseMesCivil')?.checked,   // #dsr-mes-civil
     vrDescCctPerc:    num('vrDescCctPerc',    PARAM_LEGAL_DEFAULTS.vrDescCctPerc),  // #vr-desc-cct
     avisoAtrasoPush:  !!document.getElementById('pl-avisoAtrasoPush')?.checked,
     avisoAtrasoEmail: !!document.getElementById('pl-avisoAtrasoEmail')?.checked,
@@ -16499,7 +16501,13 @@ function _diasUteisMes(mes, ano){
 function _diasUteisEDescansos(mes, ano, loc){
   const sabUtil = _paramLegal('dsrHeBaseSabado')!==false;   // sábado entra no divisor? (param legal)
   let uteis = 0, descansos = 0;
-  for(const cd of _compDias(mes, ano)){
+  // Divisor do DSR pelo MÊS CIVIL da competência (como o contador: nov = 1→30) em vez do
+  // corte 26→25. Só a PROPORÇÃO úteis/descansos muda; os valores de HE/noturno seguem da
+  // competência. 🔓 ALTERADA 04/12/2026 (dono: "o contador está certo"). #dsr-mes-civil
+  const _dias = _paramLegal('dsrBaseMesCivil')!==false
+    ? (()=>{ const _m=parseInt(mes), _a=parseInt(ano); return Array.from({length:new Date(_a, _m, 0).getDate()}, (_,i)=>({ano:_a, mes:_m, dia:i+1, diaSem:new Date(_a, _m-1, i+1).getDay()})); })()
+    : _compDias(mes, ano);
+  for(const cd of _dias){
     const ehDomingo = cd.diaSem===0;
     const ehSabado  = cd.diaSem===6;
     const ehFeriado = !!_ehFeriado(cd.ano, cd.mes, cd.dia, loc);
@@ -33102,6 +33110,7 @@ const PARAM_LEGAL_DEFAULTS = {
   dsrHeBaseSabado: true, dsrHe12x36: true, oj394Corte: '2023-03-20',
   // DSR sobre adicional noturno (Súmula 60 TST) — mesma fórmula do DSR s/ HE. #dsr-noturno
   dsrNoturno: true, dsrNoturno12x36: true,
+  dsrBaseMesCivil: true,   // divisor do DSR pelo mês civil (como o contador). #dsr-mes-civil
   // Desconto do VR previsto na CCT (% sobre o VR do mês), cód. 209 do contador. 0 = desliga. #vr-desc-cct
   vrDescCctPerc: 20,
   avisoAtrasoPush: true, avisoAtrasoEmail: false,

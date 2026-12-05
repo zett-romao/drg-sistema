@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.11.1';
+  const VERSAO_TELA = '0.12.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1690,25 +1690,29 @@
     const cfg = p.config || {};
     const porComp = Object.fromEntries((p.meses || []).map((m) => [m.competencia, m]));
     const lin = []; for (let i = 12; i >= 0; i--) lin.push(compAnt(K.fs.comp, i));
-    const inp = (c, k, v) => `<input class="kfs-${k}" data-comp="${c}" inputmode="decimal" value="${v ? esc(v2(v)) : ''}" ${ed ? '' : 'disabled'} style="width:100%;text-align:right">`;
+    const inp = (c, k, v, at) => `<input class="kfs-${k}" data-comp="${c}"${at ? ` data-at="${at}"` : ''} inputmode="decimal" value="${v ? esc(v2(v)) : ''}" ${ed ? '' : 'disabled'} style="width:100%;min-width:90px;text-align:right">`;
+    const ats = cfg.atividades || [];
+    const varias = ats.length > 1;
+    const rotAt = (k) => (k === 'R' ? 'Fator R' : 'Anexo ' + k);
+    const chk = (k, n) => `<label style="display:flex;flex-direction:row;gap:8px;align-items:center;text-align:left;cursor:pointer;min-height:40px"><input type="checkbox" class="kfs-at" value="${k}" style="width:20px;height:20px;flex:0 0 20px;margin:0" ${ats.includes(k) ? 'checked' : ''} ${ed ? '' : 'disabled'}><span>${esc(n)}</span></label>`;
     const ap = (p.apuracoes || []).find((a) => a.competencia === K.fs.comp);
     corpo(`<div class="card" style="padding:16px;margin:0 0 14px">
         <div class="kc-filtros"><label>Empresa <select onchange="KCont.fsEmpresa(this.value)">${simples.map((e) => `<option value="${e.id}" ${e.id === K.fs.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
           <label>Competência <input type="month" value="${K.fs.comp}" onchange="KCont.fsComp(this.value)"></label></div>
         <h3 style="margin:12px 0 6px">Simples Nacional — configuração</h3>
         <div class="kc-filtros">
-          <label>Anexo <select id="kfs-anexo" ${ed ? '' : 'disabled'}><option value="">— escolha —</option>${Object.entries(p.anexos || {}).map(([k, n]) => `<option value="${k}" ${cfg.anexo === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-          <label style="display:flex;flex-direction:row;gap:8px;align-items:center;text-align:left;cursor:pointer;min-height:40px"><input type="checkbox" id="kfs-fatorr" style="width:20px;height:20px;flex:0 0 20px;margin:0" ${cfg.fatorR ? 'checked' : ''} ${ed ? '' : 'disabled'}><span>Atividade sujeita ao <b>fator R</b> (Anexo III ou V pela folha)</span></label>
+          <div style="flex:1 1 100%"><b style="font-size:14px">Atividades da empresa</b> <span class="kc-ajuda">(marque todas que ela exerce — cada receita é tributada no anexo dela)</span>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 14px">${Object.entries(p.atividades || p.anexos || {}).map(([k, n]) => chk(k, n)).join('')}</div></div>
           <label>Início de atividade <input type="month" id="kfs-inicio" value="${esc(cfg.inicio || '')}" ${ed ? '' : 'disabled'}></label>
           ${ed ? '<button type="button" class="btn btn-outline" onclick="KCont.fsConfig(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar configuração</button>' : ''}</div>
-        <p class="kc-ajuda">Início de atividade só para empresa com menos de 12 meses (o RBT12 vira média × 12). Fator R: folha dos 12 meses anteriores ÷ RBT12 — 28% ou mais = Anexo III; abaixo = Anexo V.</p>
+        <p class="kc-ajuda">Início de atividade só para empresa com menos de 12 meses (o RBT12 vira média × 12). Fator R: folha dos 12 meses anteriores ÷ RBT12 — 28% ou mais = Anexo III; abaixo = Anexo V. Mais de uma atividade: a faixa sai da receita TOTAL dos 12 meses, e cada parcela paga a alíquota do seu anexo. Anexo IV (limpeza, conservação, vigilância, obras): o INSS patronal fica fora do DAS.</p>
         <div id="kfs-msg-cfg" class="form-msg kc-msg"></div></div>
       <div class="card" style="padding:16px;margin:0 0 14px">
         <h3 style="margin:0 0 6px">Receitas e folha — 12 meses anteriores e a competência</h3>
-        <p class="kc-ajuda">Receita bruta do mês (vendas e serviços). Folha para o fator R = salários + pró-labore + INSS patronal + FGTS — a folha do Kronos entra sozinha quando você usa "Trazer a folha do Kronos" (marcada "Kronos"); pró-labore some à mão.</p>
-        <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Competência</th><th style="text-align:right">Receita bruta</th><th style="text-align:right">Folha (fator R)</th><th>Origem da folha</th></tr></thead>
+        <p class="kc-ajuda">${varias ? 'Receita de cada atividade no mês — nos meses passados basta o total em qualquer coluna se você não tiver a separação (só a competência apurada precisa estar separada). ' : 'Receita bruta do mês (vendas e serviços). '} Folha para o fator R = salários + pró-labore + INSS patronal + FGTS — a folha do Kronos entra sozinha quando você usa "Trazer a folha do Kronos" (marcada "Kronos"); pró-labore some à mão.</p>
+        <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Competência</th>${varias ? ats.map((k) => `<th style="text-align:right">Receita ${rotAt(k)}</th>`).join('') + '<th style="text-align:right">Total</th>' : '<th style="text-align:right">Receita bruta</th>'}<th style="text-align:right">Folha (fator R)</th><th>Origem da folha</th></tr></thead>
         <tbody>${lin.map((c) => { const m = porComp[c] || {}; return `<tr${c === K.fs.comp ? ' style="background:var(--primary-light,#E3F2FD)"' : ''}><td>${c.split('-').reverse().join('/')}${c === K.fs.comp ? ' <b>(apuração)</b>' : ''}</td>
-          <td>${inp(c, 'rec', m.receitaC)}</td><td>${inp(c, 'fol', m.folhaC)}</td><td>${m.origemFolha === 'kronos' ? '<span class="kc-badge">Kronos</span>' : m.folhaC ? 'manual' : ''}</td></tr>`; }).join('')}</tbody></table></div>
+          ${varias ? ats.map((k) => `<td>${inp(c, 'rec', (m.porAtividade || {})[k], k)}</td>`).join('') + `<td style="text-align:right;white-space:nowrap" class="kfs-tot" data-comp="${c}">${m.receitaC ? v2(m.receitaC) : ''}</td>` : `<td>${inp(c, 'rec', m.receitaC)}</td>`}<td>${inp(c, 'fol', m.folhaC)}</td><td>${m.origemFolha === 'kronos' ? '<span class="kc-badge">Kronos</span>' : m.folhaC ? 'manual' : ''}</td></tr>`; }).join('')}</tbody></table></div>
         <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.fsMeses(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar receitas e folha</button>
           <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="kfs-lancar" checked> lançar o DAS na contabilidade</label>
           <button type="button" class="btn btn-primary" onclick="KCont.fsApurar(this)"><i class="fa-solid fa-calculator"></i> Apurar ${K.fs.comp.split('-').reverse().join('/')}</button>` : ''}
@@ -1718,7 +1722,7 @@
   }
   function apuracaoHtml(a) {
     return `<h3 style="margin:0 0 6px">Apuração ${a.competencia.split('-').reverse().join('/')}: DAS <span style="color:var(--primary,#1565C0)">R$ ${v2(a.dasC)}</span></h3>
-      <div class="kc-filtros"><span>Anexo <b>${esc(a.anexo)}</b> · ${a.faixa}ª faixa</span><span>RBT12 R$ ${v2(a.rbt12C)}</span><span>Alíquota efetiva <b>${(a.aliqEfetiva * 100).toFixed(4).replace('.', ',')}%</b></span>${a.fatorR != null ? `<span>Fator R ${(a.fatorR * 100).toFixed(2).replace('.', ',')}%</span>` : ''}${a.lancamentoId ? '<span class="kc-badge">lançado na contabilidade</span>' : ''}</div>
+      <div class="kc-filtros"><span>${(a.segmentos || []).length > 1 ? 'Anexos' : 'Anexo'} <b>${esc(a.anexo)}</b> · ${a.faixa}ª faixa</span><span>RBT12 R$ ${v2(a.rbt12C)}</span><span>Alíquota efetiva${(a.segmentos || []).length > 1 ? ' média' : ''} <b>${(a.aliqEfetiva * 100).toFixed(4).replace('.', ',')}%</b></span>${a.fatorR != null ? `<span>Fator R ${(a.fatorR * 100).toFixed(2).replace('.', ',')}%</span>` : ''}${a.lancamentoId ? '<span class="kc-badge">lançado na contabilidade</span>' : ''}</div>
       <ol style="margin:8px 0 0 18px">${(a.memoria || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       ${(a.avisos || []).length ? `<p class="kc-ajuda" style="color:#8A4B00">⚠ ${(a.avisos || []).map(esc).join(' · ')}</p>` : ''}
       <p class="kc-ajuda">Tabela: ${esc(a.vigencia || '')}. O valor é o total do DAS; a declaração (PGDAS-D) e a guia continuam sendo feitas no portal do Simples Nacional.</p>`;
@@ -1727,7 +1731,7 @@
   function fsComp(v) { if (v) { K.fs.comp = v; telaFiscal(); } }
   async function fsConfig(btn) {
     try {
-      await drgSubmit(btn, async () => (await req('PUT', `/empresas/${K.fs.empresa}/simples/config`, { anexo: document.getElementById('kfs-anexo').value, fatorR: document.getElementById('kfs-fatorr').checked, inicio: document.getElementById('kfs-inicio').value })).mensagem,
+      await drgSubmit(btn, async () => (await req('PUT', `/empresas/${K.fs.empresa}/simples/config`, { atividades: [...document.querySelectorAll('.kfs-at:checked')].map((i) => i.value), inicio: document.getElementById('kfs-inicio').value })).mensagem,
         { msg: 'kfs-msg-cfg', depois: telaFiscal, espera: 900 });
     } catch (_) {}
   }
@@ -1737,7 +1741,8 @@
       const c = i.dataset.comp; const k = i.classList.contains('kfs-rec') ? 'receitaC' : 'folhaC';
       const v = String(i.value || '').trim(); if (!v) return;
       const n = centDe(v); if (Number.isNaN(n)) throw new Error(`Valor inválido em ${c.split('-').reverse().join('/')} — use 12.345,67.`);
-      (out[c] = out[c] || { competencia: c })[k] = n;
+      const o = (out[c] = out[c] || { competencia: c });
+      if (k === 'receitaC' && i.dataset.at) (o.porAtividade = o.porAtividade || {})[i.dataset.at] = n; else o[k] = n;
     });
     return Object.values(out);
   }

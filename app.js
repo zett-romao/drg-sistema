@@ -109,16 +109,10 @@ function _aplicarRamo(){
   ['transf-cargo'].forEach(id=>{ const el=document.getElementById(id); if(el) el.placeholder='Ex: '+info.cargosEx.split(', ').slice(0,2).join(', ')+'...'; });
   _aplicarSetores();
   // Clientes/contratos/faturamento é coisa de PRESTADORA de serviço (a D.R. Global fatura os condomínios).
-  // Nas licenças chama-se "Clientes e Contratos"; some do menu dos outros ramos.
+  // O nome é só "Clientes" em todas as cópias (dono, 05/12/2026: "Clientes D.R. Global não é genérico"); some do menu dos outros ramos.
   try{
     const li=document.getElementById('nav-clientesdr-li');
     if(li && !info.clientes) li.classList.add('hidden');
-    const sp=document.querySelector('#nav-clientesdr span');
-    if(sp && DB.tenantId) sp.textContent='Clientes e Contratos';
-    if(DB.tenantId){
-      const ti=document.querySelector('#clientesdr-titulo span'); if(ti) ti.textContent='Clientes e Contratos';
-      const su=document.getElementById('clientesdr-sub'); if(su) su.textContent='Clientes atendidos pela empresa — contratos de serviço e faturamento (NFS-e, nota de débito e boleto com Pix)';
-    }
   }catch(_){}
   document.body && document.body.setAttribute('data-ramo', r);
 }
@@ -1935,7 +1929,7 @@ function showSection(name){
   applyNavGroupsState(name);
   const titles={dashboard:'Dashboard',employees:'Colaboradores',payroll:'Folha de Ponto',escalas:'Escalas',
                 pagamentos:'Pagamentos',beneficios:'Benefícios',recibos:'Recibos Enviados',adiantamentos:'Adiantamentos',aprovacoes:'Aprovações de Pagamentos',dossie:'Dossiê de Pagamentos',decimoterceiro:'13º Salário',ferias:'Férias',rescisao:'Rescisões',
-                contabilidade:'Contabilidade',banco:'Banco de Dados',users:'Usuários & Acessos',postos:(V.Postos+' de Trabalho'),rubricas:'Rubricas',contratos:'Administração do Kronos',clientesdr:(DB.tenantId?'Clientes e Contratos':'Clientes D.R. Global'),comunicacao:'Comunicação',autorizacoes:'Autorizações de Ponto',monitorfaltas:'Monitor de Faltas',estoque:'Estoque / EPIs',documentos:'Documentos do Colaborador',docsempresa:'Documentos da Empresa',configuracoes:'Configurações',lgpd:'Conformidade LGPD',relatorios:'Relatórios'};
+                contabilidade:'Contabilidade',banco:'Banco de Dados',users:'Usuários & Acessos',postos:(V.Postos+' de Trabalho'),rubricas:'Rubricas',contratos:'Administração do Kronos',clientesdr:'Clientes',comunicacao:'Comunicação',autorizacoes:'Autorizações de Ponto',monitorfaltas:'Monitor de Faltas',estoque:'Estoque / EPIs',documentos:'Documentos do Colaborador',docsempresa:'Documentos da Empresa',configuracoes:'Configurações',lgpd:'Conformidade LGPD',relatorios:'Relatórios'};
   document.getElementById('topbar-title').textContent=titles[name]||name;
   const _secAnterior=State.currentSection;
   State.currentSection=name;

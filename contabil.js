@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.13.0';
+  const VERSAO_TELA = '0.14.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1777,7 +1777,7 @@
   /* ── F4b: notas fiscais (NF-e) da empresa — A1 da empresa, busca na SEFAZ, importação de XML, receita para o Simples ── */
   const fsSubBar = () => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px">
       <button type="button" class="btn ${K.fs.sub !== 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
-      <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais (NF-e)</button></div>`;
+      <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais</button></div>`;
   function fsSub(s) { K.fs.sub = s; if (window.scrollTo) window.scrollTo(0, 0); telaFiscal(); }
   async function baixarArq(caminho, nome, msgId) {
     const fu = firebase.auth().currentUser;
@@ -1804,12 +1804,13 @@
     const cur = p.cursor;
     const espera = cur && cur.liberadoEm && new Date(cur.liberadoEm) > new Date() ? Math.ceil((new Date(cur.liberadoEm) - new Date()) / 60000) : 0;
     const rc = p.receita || {};
+    const MOD = { nfce: 'NFC-e', nfse: 'NFS-e' };
     const linha = (d) => `<tr${d.cancelada ? ' style="opacity:.55;text-decoration:line-through"' : ''}><td>${esc(String(d.dhEmi || '').slice(0, 10).split('-').reverse().join('/'))}</td>
-      <td>${d.direcao === 'saida' ? '⬆️ saída' : '⬇️ entrada'}${d.tipo === 'resumo' ? ' <span class="kc-badge" title="A SEFAZ entrega só o resumo até a ciência da operação">resumo</span>' : ''}${d.cancelada ? ' <span class="kc-badge" style="background:#FFEBEE;color:#C62828">cancelada</span>' : ''}</td>
+      <td>${d.direcao === 'saida' ? '⬆️ saída' : '⬇️ entrada'}${MOD[d.modelo] ? ` <span class="kc-badge">${MOD[d.modelo]}</span>` : ''}${d.tipo === 'resumo' ? ` <span class="kc-badge" title="A SEFAZ entrega só o resumo até a ciência da operação">resumo${d.cienciaEm ? ' · ciência dada' : ''}</span>` : ''}${d.cancelada ? ' <span class="kc-badge" style="background:#FFEBEE;color:#C62828">cancelada</span>' : ''}</td>
       <td>${esc(d.direcao === 'saida' || d.emitCnpj === emp.cnpj ? (d.destNome || d.destDoc) : (d.emitNome || d.emitCnpj))}<div class="kc-ajuda" style="margin:0;font-size:11px;word-break:break-all">${esc(d.chave)}</div></td>
       <td style="text-align:right;white-space:nowrap">${v2(d.valorC)}</td>
-      <td style="text-align:right;white-space:nowrap">${d.vendaC ? v2(d.vendaC) : d.devolucaoC ? '−' + v2(d.devolucaoC) : '—'}</td>
-      <td>${d.tipo === 'nfe' ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.nfXml(this,${d.id},'${esc(d.chave)}')"><i class="fa-solid fa-file-code"></i> XML</button>` : ''}</td></tr>`;
+      <td style="text-align:right;white-space:nowrap">${d.vendaC || d.servicoC ? v2((d.vendaC || 0) + (d.servicoC || 0)) + (d.servicoC ? '<div class="kc-ajuda" style="margin:0;font-size:11px">serviço ' + v2(d.servicoC) + '</div>' : '') : d.devolucaoC ? '−' + v2(d.devolucaoC) : '—'}</td>
+      <td>${d.tipo === 'resumo' && !d.cienciaEm && !d.cancelada && ed && c && !c.vencido ? `<button type="button" class="btn btn-sm btn-outline" title="Registra na SEFAZ que a empresa sabe da nota (não confirma nem recusa) e baixa o XML completo" onclick="KCont.nfCiencia(this,'${esc(d.chave)}')"><i class="fa-solid fa-eye"></i> Ciência</button>` : ''}${d.tipo === 'nfe' || d.tipo === 'nfse' ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.nfXml(this,${d.id},'${esc(d.chave)}')"><i class="fa-solid fa-file-code"></i> XML</button>` : ''}</td></tr>`;
     corpo(`${fsSubBar()}<div class="card" style="padding:16px;margin:0 0 14px">
         <div class="kc-filtros"><label>Empresa <select onchange="KCont.fsEmpresa(this.value)">${ativas.map((e) => `<option value="${e.id}" ${e.id === K.fs.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
           <label>Competência <input type="month" value="${K.fs.comp}" onchange="KCont.fsComp(this.value)"></label></div>
@@ -1821,17 +1822,20 @@
         <div id="knf-msg-cert" class="form-msg kc-msg"></div></div>
       <div class="card" style="padding:16px;margin:0 0 14px">
         <h3 style="margin:0 0 6px">Buscar e importar notas</h3>
-        <p class="kc-ajuda"><b>Buscar na SEFAZ</b> traz as notas que fornecedores emitiram CONTRA a empresa (compras) e os cancelamentos — ambiente de ${esc(p.ambiente)}. As notas que a empresa EMITIU (vendas) não vêm da SEFAZ: importe os XMLs do sistema emissor dela. ${emp.uf ? '' : '<b style="color:#C62828">Falta a UF no cadastro da empresa — a SEFAZ exige.</b>'}</p>
+        <p class="kc-ajuda"><b>Buscar NF-e na SEFAZ</b> traz as NF-e que fornecedores emitiram CONTRA a empresa (compras) e os cancelamentos — ambiente de ${esc(p.ambiente)}. Compra que chega só como <b>resumo</b> precisa de <b>ciência da operação</b> para liberar o XML completo (a ciência não confirma nem recusa a compra). <b>Buscar NFS-e</b> consulta o Ambiente Nacional e traz as notas de serviço que a empresa PRESTOU (receita) e TOMOU. As NF-e/NFC-e que a empresa EMITIU (vendas de mercadoria) não vêm da SEFAZ: importe os XMLs do sistema emissor dela. ${emp.uf ? '' : '<b style="color:#C62828">Falta a UF no cadastro da empresa — a SEFAZ exige.</b>'}</p>
         ${cur ? `<p class="kc-ajuda">Última consulta: ${esc(new Date(cur.em).toLocaleString('pt-BR'))} — ${esc(cur.cStat || '')} ${esc(cur.motivo || '')}${espera ? ` · próxima liberada em ${espera} min (regra da SEFAZ: 1 hora sem nota nova)` : ''}</p>` : ''}
+        ${cur && cur.nfseEm ? `<p class="kc-ajuda">NFS-e: última consulta ao Ambiente Nacional em ${esc(new Date(cur.nfseEm).toLocaleString('pt-BR'))} — ${esc(cur.nfseStatus || '')}</p>` : ''}
         ${ed ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
-          <button type="button" class="btn btn-primary" ${c && !c.vencido ? '' : 'disabled title="Guarde o A1 da empresa antes"'} onclick="KCont.nfCapturar(this)"><i class="fa-solid fa-cloud-arrow-down"></i> Buscar na SEFAZ</button>
+          <button type="button" class="btn btn-primary" ${c && !c.vencido ? '' : 'disabled title="Guarde o A1 da empresa antes"'} onclick="KCont.nfCapturar(this)"><i class="fa-solid fa-cloud-arrow-down"></i> Buscar NF-e na SEFAZ</button>
+          <button type="button" class="btn btn-primary" ${c && !c.vencido ? '' : 'disabled title="Guarde o A1 da empresa antes"'} onclick="KCont.nfNfse(this)"><i class="fa-solid fa-cloud-arrow-down"></i> Buscar NFS-e (Ambiente Nacional)</button>
+          ${p.semCiencia ? `<button type="button" class="btn btn-outline" ${c && !c.vencido ? '' : 'disabled title="Guarde o A1 da empresa antes"'} onclick="KCont.nfCiencia(this)"><i class="fa-solid fa-eye"></i> Dar ciência e baixar XML (${p.semCiencia})</button>` : ''}
           <label class="btn btn-outline" style="margin:0;cursor:pointer"><i class="fa-solid fa-file-import"></i> Importar XMLs (vendas e outras)<input type="file" hidden multiple accept=".xml,text/xml,application/xml" onchange="KCont.nfImportar(this)"></label></div>` : ''}
         <div id="knf-msg" class="form-msg kc-msg"></div><div id="knf-res"></div></div>
       <div class="card" style="padding:16px;margin:0 0 14px">
         <h3 style="margin:0 0 6px">${K.fs.comp.split('-').reverse().join('/')}: receita pelas notas</h3>
-        <div class="kc-filtros"><span>Vendas <b>R$ ${v2(rc.vendaC || 0)}</b></span><span>Devoluções <b>− R$ ${v2(rc.devolucaoC || 0)}</b></span><span>Receita <b style="color:var(--primary,#1565C0)">R$ ${v2(rc.receitaC || 0)}</b></span>
+        <div class="kc-filtros"><span>Vendas <b>R$ ${v2(rc.vendaC || 0)}</b></span><span>Devoluções <b>− R$ ${v2(rc.devolucaoC || 0)}</b></span><span>Mercadorias <b>R$ ${v2(rc.mercadoriasC || 0)}</b></span><span>Serviços <b>R$ ${v2(rc.servicoC || 0)}</b></span><span>Receita <b style="color:var(--primary,#1565C0)">R$ ${v2(rc.receitaC || 0)}</b></span>
           <span>Entradas: ${p.entradas.quantidade} nota(s), R$ ${v2(p.entradas.valorC)}</span>${rc.outrasC ? `<span title="remessas, transferências, bonificações — não são receita">Outras saídas R$ ${v2(rc.outrasC)} (fora da receita)</span>` : ''}</div>
-        <p class="kc-ajuda">Receita = itens com CFOP de venda (vendas, vendas com ST, exportação e serviço em nota conjugada), pelo valor do produto menos desconto, sem as canceladas, menos as devoluções de venda.</p>
+        <p class="kc-ajuda">Mercadorias = itens de NF-e/NFC-e com CFOP de venda (vendas, com ST, exportação), pelo valor do produto menos desconto, menos as devoluções de venda. Serviços = NFS-e prestadas (valor do serviço menos desconto incondicionado) + serviço em nota conjugada (CFOP x.933). Canceladas ficam de fora. Ao levar ao Simples, mercadorias vão para o Anexo I/II e serviços para o anexo de serviço configurado.</p>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
           ${ed && emp.regime === 'simples' ? `<button type="button" class="btn btn-primary" onclick="KCont.nfSimples(this)"><i class="fa-solid fa-share"></i> Levar a receita ao Simples</button>` : ''}
           <button type="button" class="btn btn-outline" onclick="KCont.nfCsv(this)"><i class="fa-solid fa-file-csv"></i> Notas do mês (CSV)</button></div>
@@ -1854,6 +1858,13 @@
   }
   async function nfCapturar(btn) {
     try { await drgSubmit(btn, async () => (await req('POST', `/empresas/${K.fs.empresa}/nfe/capturar`, {})).mensagem, { msg: 'knf-msg', texto: '⏳ Consultando a SEFAZ... aguarde ~30s', depois: telaNotas, espera: 2500 }); } catch (_) {}
+  }
+  async function nfNfse(btn) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/empresas/${K.fs.empresa}/nfse/capturar`, {})).mensagem, { msg: 'knf-msg', texto: '⏳ Consultando o Ambiente Nacional... aguarde ~30s', depois: telaNotas, espera: 2500 }); } catch (_) {}
+  }
+  async function nfCiencia(btn, chave) {
+    const corpo = chave ? { chaves: [chave] } : { competencia: K.fs.comp };
+    try { await drgSubmit(btn, async () => (await req('POST', `/empresas/${K.fs.empresa}/nfe/ciencia`, corpo)).mensagem, { msg: 'knf-msg', texto: '⏳ Registrando a ciência e baixando o XML... aguarde ~30s', depois: telaNotas, espera: 3000 }); } catch (_) {}
   }
   async function nfImportar(inp) {
     const fs = [...(inp.files || [])]; if (!fs.length) return;
@@ -2031,7 +2042,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsSub, nfCert, nfCertRemover, nfCapturar, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsSub, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.17.0';
+  const VERSAO_TELA = '0.18.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -158,6 +158,7 @@
 
   async function telaEmpresas() {
     if (!naAba('empresas')) return;
+    if (K.empVista === 'enq') return telaEnquadramento();
     try { K.empresas = (await req('GET', '/empresas' + (K.inativas ? '?inativas=1' : ''))).empresas || []; }
     catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('empresas')) return;
@@ -167,6 +168,7 @@
         <td><b>${esc(e.razaoSocial)}</b>${e.nomeFantasia ? `<br><small>${esc(e.nomeFantasia)}</small>` : ''}</td>
         <td style="white-space:nowrap">${esc(fmtCnpj(e.cnpj))}</td>
         <td>${esc((K.eu.regimes || {})[e.regime] || e.regime)}</td>
+        <td style="white-space:nowrap">${e.sped ? ['ecd', 'ecf'].map((k) => `<span class="kc-badge ${e.sped[k].entrega ? '' : 'off'}" title="${esc(e.sped[k].motivo)}">${k.toUpperCase()} ${e.sped[k].entrega ? '✓' : '—'}</span>`).join(' ') : ''}</td>
         <td>${esc(e.uf || '')}</td>
         <td>${e.ativa ? '<span class="kc-badge">ativa</span>' : '<span class="kc-badge off">desativada</span>'}
           <span class="kc-badge" title="${esc((K.eu.modos || {})[e.modoContabil] || '')}">${{ interna: 'contab. interna', externa: 'contab. externa', ambas: 'interna + externa' }[e.modoContabil] || 'contab. interna'}</span>
@@ -180,9 +182,10 @@
     corpo(`<div class="card" style="padding:16px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <b>${K.empresas.length} empresa(s)</b>
+        <button type="button" class="btn btn-outline btn-sm" onclick="KCont.empVista('enq')"><i class="fa-solid fa-compass"></i> Enquadramento ECD/ECF</button>
         <label style="font-weight:400"><input type="checkbox" ${K.inativas ? 'checked' : ''} onchange="KCont.inativas(this.checked)"> mostrar desativadas</label>
       </div>
-      ${K.empresas.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Razão social</th><th>CNPJ</th><th>Regime</th><th>UF</th><th>Situação</th>${resp || temOp ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`
+      ${K.empresas.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Razão social</th><th>CNPJ</th><th>Regime</th><th>SPED</th><th>UF</th><th>Situação</th>${resp || temOp ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`
         : `<div class="kc-vazio">Nenhuma empresa ${resp ? 'cadastrada ainda.' : 'liberada para você.'}</div>`}
       ${resp ? '<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.editar(0)"><i class="fa-solid fa-plus"></i> Nova empresa</button><button type="button" class="btn btn-outline" onclick="KCont.importar()"><i class="fa-solid fa-file-csv"></i> Importar planilha</button></div>' : ''}
     </div>`);
@@ -203,6 +206,7 @@
 
   function editar(id, focar) {
     const e = K.empresas.find((x) => x.id === id) || {};
+    if (!id) K.consultaNova = null;   // consulta da Receita de um cadastro novo anterior não vale para este
     const v = (k) => esc(e[k] || '');
     const rt = e.responsavelTecnico || {}, ce = e.contadorExterno || {};
     const modo = e.modoContabil || 'interna';
@@ -214,6 +218,9 @@
         <div class="form-group"><label>CNPJ <span class="required">*</span></label><input id="kc-cnpj" value="${esc(fmtCnpj(e.cnpj))}" placeholder="00.000.000/0000-00 ou alfanumérico" autocomplete="off"></div>
         <div class="form-group"><label>Regime tributário <span class="required">*</span></label><select id="kc-regime"><option value="">— escolha —</option>${regimes}</select></div>
       </div>
+      ${K.eu.responsavel ? `<div class="kc-acoes" style="margin-top:0"><button type="button" class="btn btn-outline" id="kc-buscar" onclick="KCont.buscarReceita(this,${id || 0})"><i class="fa-solid fa-magnifying-glass"></i> Buscar na Receita (completa o que estiver vazio)</button></div>` : ''}
+      <div id="kc-receita-msg" class="form-msg kc-msg"></div>
+      <div id="kc-receita">${caixaReceita(e.consultaReceita, e.regime)}</div>
       <div class="form-group"><label>Razão social <span class="required">*</span></label><input id="kc-razao" value="${v('razaoSocial')}"></div>
       <div class="form-group"><label>Nome fantasia</label><input id="kc-fantasia" value="${v('nomeFantasia')}"></div>
       <div class="form-row">
@@ -223,6 +230,10 @@
       <div class="form-row">
         <div class="form-group"><label>CNAE principal</label><input id="kc-cnae" value="${v('cnaePrincipal')}"></div>
         <div class="form-group"><label>UF</label><input id="kc-uf" maxlength="2" value="${v('uf')}"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Natureza jurídica (código)</label><input id="kc-natj" maxlength="5" inputmode="numeric" value="${esc(e.naturezaJuridica ? e.naturezaJuridica.slice(0, 3) + '-' + e.naturezaJuridica.slice(3) : '')}" placeholder="ex.: 206-2 Ltda · 308-5 condomínio"></div>
+        <div class="form-group"><label>Natureza jurídica</label><input id="kc-natj-nome" value="${v('naturezaJuridicaNome')}" placeholder="vem da Receita"></div>
       </div>
       <div class="form-group"><label>Endereço (rua, número)</label><input id="kc-end" value="${v('endereco')}" placeholder="exigido para boleto registrado"></div>
       <div class="form-row">
@@ -241,10 +252,13 @@
       <div class="form-group"><label>Observações</label><textarea id="kc-obs" rows="2">${v('observacoes')}</textarea></div>
       <h4 class="kc-sub">⚖️ Contabilidade</h4>
       ${pend}
+      ${e.sped ? caixaSped(e.sped) : ''}
       <div class="form-group"><label>Quem faz a contabilidade</label><select id="kc-modo" onchange="KCont.modoMudou()">${modos}</select></div>
       <label class="kc-check"><input type="checkbox" id="kc-anjo" ${e.investidorAnjo ? 'checked' : ''}> Simples com aporte de investidor-anjo (passa a ter ECD)</label>
       <label class="kc-check"><input type="checkbox" id="kc-lcaixa" ${e.livroCaixa ? 'checked' : ''}> Lucro Presumido que optou pelo livro caixa (fica sem ECD)</label>
-      <label class="kc-check"><input type="checkbox" id="kc-obrecd" ${e.obrigadaEcd ? 'checked' : ''}> Imune/isenta obrigada à ECD</label>
+      <label class="kc-check"><input type="checkbox" id="kc-distrib" ${e.distribuiLucroAcima ? 'checked' : ''}> …e distribuiu lucro isento acima da base presumida menos os tributos (volta a ter ECD — IN 2.003, art. 3º §3º)</label>
+      <label class="kc-check"><input type="checkbox" id="kc-obrecd" ${e.obrigadaEcd ? 'checked' : ''}> Imune/isenta com receitas, doações e subvenções de R$ 4,8 mi ou mais no ano (obrigada à ECD)</label>
+      <label class="kc-check"><input type="checkbox" id="kc-inativa" ${e.inativa ? 'checked' : ''}> Inativa o ano inteiro — sem nenhuma atividade, nem aplicação financeira (dispensa ECD e ECF)</label>
       <label class="kc-check"><input type="checkbox" id="kc-emp" ${e.temEmpregados ? 'checked' : ''}> Tem empregados (eSocial, FGTS, DCTFWeb)</label>
       <label class="kc-check"><input type="checkbox" id="kc-icms" ${e.contribuinteIcms ? 'checked' : ''}> Contribuinte do ICMS (fora do Simples: guia e EFD ICMS/IPI)</label>
       <label class="kc-check"><input type="checkbox" id="kc-iss" ${e.prestaServicoIss ? 'checked' : ''}> Presta serviço com ISS próprio (fora do Simples: guia municipal)</label>
@@ -282,6 +296,88 @@
     const b = document.getElementById('kc-externo'); if (b) b.style.display = m === 'interna' ? 'none' : '';
   }
 
+  /* 🧭 0.20.0 — enquadramento (quem entrega ECD/ECF) e consulta do CNPJ na Receita (BrasilAPI) */
+  const SIT_SPED = { obrigada: ['#1E7B34', '✓ entrega'], dispensada: ['#5F6368', '— dispensada'], nao_se_aplica: ['#5F6368', '— não se aplica'] };
+  function caixaSped(s) {
+    const lin = (nome, x) => `<div style="margin:4px 0"><b>${nome}:</b> <span style="color:${SIT_SPED[x.situacao][0]};font-weight:700">${SIT_SPED[x.situacao][1]}</span> — ${esc(x.motivo)} <small style="color:#5F6368">(${esc(x.base)})</small></div>`;
+    return `<div class="kc-aviso" style="background:#F1F5FB;border-color:#C9D6EA;color:#1F2937">${lin('ECD', s.ecd)}${lin('ECF', s.ecf)}
+      <small>Decidido pelo regime, pela natureza jurídica e pelas marcações abaixo (IN RFB 2.003 e 2.004/2021). Prazos: ECD último dia útil de junho; ECF último dia útil de julho.</small></div>`;
+  }
+  function caixaReceita(c, regime) {
+    if (!c || !c.em) return '';
+    const reg = (K.eu.regimes || {});
+    const d = (x) => (x ? String(x).slice(0, 10).split('-').reverse().join('/') : '');
+    const sug = c.regimeSugerido && c.regimeSugerido !== regime ? `<br>👉 Regime sugerido pela Receita: <b>${esc(reg[c.regimeSugerido] || c.regimeSugerido)}</b>${c.regimeSugerido === 'presumido' || c.regimeSugerido === 'real' ? ' (pela última ECF entregue — confirme se não mudou)' : ''}` : '';
+    return `<div class="kc-aviso" style="background:#F6FAF4;border-color:#CFE3C6;color:#1F2937">🔎 <b>Receita</b> (consulta de ${d(c.em)}): ${esc(c.situacao || '—')}${c.situacao && c.situacao.toUpperCase() !== 'ATIVA' ? ' ⚠' : ''}
+      · ${c.mei ? 'MEI (SIMEI)' : c.simples ? `optante do Simples desde ${d(c.dataOpcaoSimples)}` : `não optante do Simples${c.dataExclusaoSimples ? ` (excluída em ${d(c.dataExclusaoSimples)})` : ''}`}
+      ${c.naturezaJuridica ? ` · natureza ${esc(c.naturezaJuridica.slice(0, 3) + '-' + c.naturezaJuridica.slice(3))} ${esc(c.naturezaJuridicaNome || '')}` : ''}
+      ${c.ultimaEcf ? ` · última ECF entregue (${c.ultimaEcf.ano}): ${esc(c.ultimaEcf.forma)}` : ''}${sug}</div>`;
+  }
+  async function buscarReceita(btn, id) {
+    const put = (campo, valor) => { const el = document.getElementById(campo); if (el && valor && !String(el.value || '').trim()) { el.value = valor; return 1; } return 0; };
+    try {
+      await drgSubmit(btn, async () => {
+        let c, msg, n = 0;
+        if (id) {
+          const r = await req('POST', `/empresas/${id}/receita`);
+          c = r.consulta; msg = r.mensagem;
+          const i = K.empresas.findIndex((x) => x.id === id); if (i >= 0) K.empresas[i] = r.empresa;
+        } else {
+          const cnpj = (document.getElementById('kc-cnpj') || {}).value || '';
+          if (!cnpj.trim()) throw new Error('Digite o CNPJ primeiro.');
+          c = (await req('GET', `/cnpj/${encodeURIComponent(cnpj.trim())}`)).consulta;
+          K.consultaNova = c;
+        }
+        // completa na tela só o que está VAZIO (o que você digitou fica)
+        n += put('kc-razao', c.razaoSocial) + put('kc-fantasia', c.nomeFantasia) + put('kc-cnae', c.cnaePrincipal) + put('kc-uf', c.uf) + put('kc-end', c.endereco)
+          + put('kc-bairro', c.bairro) + put('kc-cep', c.cep) + put('kc-mun', c.municipio) + put('kc-ibge', c.codMunicipioIbge) + put('kc-email', c.email) + put('kc-tel', c.telefone)
+          + put('kc-natj', c.naturezaJuridica ? c.naturezaJuridica.slice(0, 3) + '-' + c.naturezaJuridica.slice(3) : '') + put('kc-natj-nome', c.naturezaJuridicaNome);
+        const sel = document.getElementById('kc-regime');
+        if (sel && !sel.value && c.regimeSugerido) { sel.value = c.regimeSugerido; n++; }
+        const box = document.getElementById('kc-receita'); if (box) box.innerHTML = caixaReceita(c, sel ? sel.value : '');
+        return msg || `✓ Encontrado na Receita: ${c.razaoSocial} — ${c.situacao}. ${n ? `Completei ${n} campo(s) vazio(s); confira e salve.` : 'Nada vazio para completar.'}`;
+      }, { msg: 'kc-receita-msg', texto: '⏳ Consultando a Receita... aguarde' });
+    } catch (_) { /* a mensagem real já está na tela */ }
+  }
+
+  /* relatório: quem entrega ECD/ECF em todas as empresas, o que mudou na 0.20.0 e as divergências com a Receita */
+  async function telaEnquadramento() {
+    if (!naAba('empresas')) return;
+    corpo('<div class="kc-vazio">⏳ Carregando… aguarde</div>');
+    let r; try { r = await req('GET', '/enquadramento'); } catch (e) { return corpo(erroCard(e.message)); }
+    if (!naAba('empresas') || K.empVista !== 'enq') return;
+    const resp = K.eu.responsavel, reg = K.eu.regimes || {};
+    const cel = (x) => `<span style="color:${SIT_SPED[x.situacao][0]};font-weight:700">${SIT_SPED[x.situacao][1]}</span><br><small>${esc(x.motivo)}</small>`;
+    const ecd = r.empresas.filter((e) => e.ecd.entrega).length, ecf = r.empresas.filter((e) => e.ecf.entrega).length;
+    const mud = r.empresas.filter((e) => e.mudou.length).length, div = r.empresas.filter((e) => e.divergencias.length).length;
+    const lin = r.empresas.map((e) => `<tr>
+        <td>${resp ? `<a href="#" onclick="event.preventDefault();KCont.editar(${e.id},'kc-cnpj')"><b>${esc(e.razaoSocial)}</b></a>` : `<b>${esc(e.razaoSocial)}</b>`}<br><small>${esc(fmtCnpj(e.cnpj))} · ${esc(reg[e.regime] || e.regime)}</small></td>
+        <td>${cel(e.ecd)}</td><td>${cel(e.ecf)}</td>
+        <td>${e.mudou.map((t) => `<div style="color:#8A4B00">🔄 ${esc(t)}</div>`).join('')}
+          ${e.divergencias.map((t) => resp ? `<div><a href="#" style="color:#B3261E" onclick="event.preventDefault();KCont.editar(${e.id},'kc-regime')">⚠ ${esc(t)}</a></div>` : `<div style="color:#B3261E">⚠ ${esc(t)}</div>`).join('')}
+          ${!e.consulta ? '<small style="color:#5F6368">ainda não consultada na Receita</small>' : ''}</td></tr>`).join('');
+    corpo(`<div class="card" style="padding:16px">
+      <div class="kc-acoes" style="margin-top:0"><button type="button" class="btn btn-outline" onclick="KCont.empVista('')"><i class="fa-solid fa-arrow-left"></i> Voltar às empresas</button>
+        ${resp ? `<button type="button" class="btn btn-primary" onclick="KCont.consultarTodas(this,${r.empresas.length})"><i class="fa-solid fa-magnifying-glass"></i> Consultar todas na Receita</button>` : ''}</div>
+      <h3 style="margin:14px 0 6px">🧭 Enquadramento no SPED — quem entrega ECD e ECF</h3>
+      <p class="kc-ajuda">Decidido automaticamente pelo regime, pela natureza jurídica do CNPJ e pelas marcações do cadastro (IN RFB 2.003/2021 art. 3º; IN RFB 2.004/2021 art. 1º; condomínio: Perguntas e Respostas PJ da Receita).
+        A consulta à Receita <b>completa só campos vazios e nunca troca o regime</b>: diferença vira alerta para você decidir.</p>
+      <div class="kc-kpis">${[['Entregam ECD', ecd], ['Entregam ECF', ecf], ['Mudaram com a revisão da base legal', mud, mud ? '#8A4B00' : ''], ['Divergência com a Receita', div, div ? '#B3261E' : '']]
+        .map(([t, n, cor]) => `<div class="card kc-kpi"><small>${t}</small><b style="${cor ? 'color:' + cor : ''}">${n}</b></div>`).join('')}</div>
+      <div id="kc-enq-msg" class="form-msg kc-msg"></div>
+      ${r.empresas.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Empresa</th><th>ECD</th><th>ECF</th><th>Mudanças e alertas</th></tr></thead><tbody>${lin}</tbody></table></div>` : '<div class="kc-vazio">Nenhuma empresa ativa.</div>'}
+    </div>`);
+  }
+  function empVista(v) { K.empVista = v; if (window.scrollTo) window.scrollTo(0, 0); return v === 'enq' ? telaEnquadramento() : telaEmpresas(); }
+  async function consultarTodas(btn, n) {
+    try {
+      const m = await drgSubmit(btn, async () => (await req('POST', '/enquadramento/consultar')).mensagem,
+        { msg: 'kc-enq-msg', texto: `⏳ Consultando ${n} empresa(s) na Receita... aguarde ~${Math.max(5, Math.ceil(Math.min(n, 60) * 1.2))}s` });
+      // recarrega o relatório com as fotos novas e devolve a mensagem (o recarregar apagaria a resposta — regra nº 1)
+      setTimeout(async () => { await telaEnquadramento(); if (document.getElementById('kc-enq-msg') && window.drgMsg) window.drgMsg('kc-enq-msg', 'ok', m); }, 1500);
+    } catch (_) {}
+  }
+
   async function salvar(btn, id) {
     const g = (i) => (document.getElementById(i) || {}).value || '';
     const corpoReq = { cnpj: g('kc-cnpj'), regime: g('kc-regime'), razaoSocial: g('kc-razao'), nomeFantasia: g('kc-fantasia'),
@@ -289,6 +385,8 @@
       codMunicipioIbge: g('kc-ibge'), email: g('kc-email'), telefone: g('kc-tel'), responsavel: g('kc-resp'), observacoes: g('kc-obs'),
       modoContabil: g('kc-modo') || 'interna',
       investidorAnjo: !!(document.getElementById('kc-anjo') || {}).checked, livroCaixa: !!(document.getElementById('kc-lcaixa') || {}).checked, obrigadaEcd: !!(document.getElementById('kc-obrecd') || {}).checked,
+      distribuiLucroAcima: !!(document.getElementById('kc-distrib') || {}).checked, inativa: !!(document.getElementById('kc-inativa') || {}).checked,
+      naturezaJuridica: g('kc-natj'), naturezaJuridicaNome: g('kc-natj-nome'), consultaReceita: id ? undefined : (K.consultaNova || undefined),
       temEmpregados: !!(document.getElementById('kc-emp') || {}).checked, contribuinteIcms: !!(document.getElementById('kc-icms') || {}).checked, prestaServicoIss: !!(document.getElementById('kc-iss') || {}).checked,
       responsavelTecnico: { nome: g('kc-rt-nome'), crc: g('kc-rt-crc'), cpf: g('kc-rt-cpf'), email: g('kc-rt-email'),
         temCertificado: !!(document.getElementById('kc-rt-cert') || {}).checked, externo: !!(document.getElementById('kc-rt-ext') || {}).checked },
@@ -1310,6 +1408,7 @@
       <td>${ed ? selResp('kob-r' + i, o.responsavel) : esc(nomeDe(o.responsavel))}</td></tr>`).join('');
     modal(`📅 Obrigações — ${esc(e.razaoSocial || '')}`, `
       <p class="kc-ajuda">Marcadas pela lei conforme o regime (${esc((K.eu.regimes || {})[e.regime] || e.regime || '')}) e os dados do cadastro (empregados, ICMS, ISS). Desmarque o que não se aplica, ajuste o dia das obrigações municipais/estaduais e escolha o responsável.</p>
+      ${e.sped ? caixaSped(e.sped) : ''}
       <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Obrigação</th><th>Período</th><th>Dia</th><th>Responsável</th></tr></thead><tbody>${lin}</tbody></table></div>
       <div id="kc-msg" class="form-msg kc-msg"></div>
       <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-primary" onclick="KCont.salvarObrigacoes(this,${id})"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>` : ''}
@@ -2258,7 +2357,7 @@
 
   /* ── ligação com o Kronos ── */
   window.KCont = {
-    abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
+    abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso, buscarReceita, empVista, consultarTodas,
     aba: (k) => { K.aba = k; abrir(); },
     inativas: (v) => { K.inativas = !!v; telaEmpresas(); },
     gerar, contrato, salvarContrato, reajustar, previaReajuste, salvarReajuste, encerrar, avulso, salvarAvulso, cancelarAvulso,

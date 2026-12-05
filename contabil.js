@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.18.0';
+  const VERSAO_TELA = '0.19.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1568,14 +1568,14 @@
     if (!K.ct.de) { K.ct.de = h.slice(0, 4) + '-01-01'; K.ct.ate = h; }
     try { K.ct.contas = (await req('GET', urlCt('/contas'))).contas || []; } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('contabil')) return;
-    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['referencial', 'Plano referencial (SPED)'], ['periodos', 'Períodos'], ['ecd', 'SPED — ECD']];
+    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['referencial', 'Plano referencial (SPED)'], ['periodos', 'Períodos'], ['ecd', 'SPED — ECD'], ['ecf', 'SPED — ECF']];
     corpo(`<div class="card" style="padding:16px;margin:0 0 14px">
         <div class="kc-filtros"><label>Empresa <select id="kct-emp" onchange="KCont.ctEmpresa(this.value)">${K.empresas.map((e) => `<option value="${e.id}" ${e.id === K.ct.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
           <label>De <input type="date" id="kct-de" value="${K.ct.de}"></label><label>Até <input type="date" id="kct-ate" value="${K.ct.ate}"></label>
           <button type="button" class="btn btn-outline" onclick="KCont.ctFiltrar()"><i class="fa-solid fa-filter"></i> Aplicar</button></div>
         <div class="kc-acoes">${subs.map(([k, t]) => `<button type="button" class="btn ${K.ct.sub === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.ctSub('${k}')">${t}</button>`).join('')}</div>
       </div><div id="kct-corpo"><div class="kc-vazio">⏳ Carregando…</div></div>`);
-    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, referencial: ctReferencial, periodos: ctPeriodos, ecd: ctEcd })[K.ct.sub]();
+    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, referencial: ctReferencial, periodos: ctPeriodos, ecd: ctEcd, ecf: ctEcf })[K.ct.sub]();
   }
   const ctCorpo = (html) => { const el = document.getElementById('kct-corpo'); if (el) el.innerHTML = html; };
   const ctErro = (e) => ctCorpo(erroCard(e.message));
@@ -2355,6 +2355,166 @@
     } catch (_) {}
   }
 
+  /* 📑 F5d — SPED ECF (Lucro Presumido): prévia com o cálculo que o PGE vai fazer, dados próprios da ECF e o arquivo de importação */
+  const Q0930 = [['205', 'Administrador'], ['203', 'Diretor'], ['801', 'Empresário'], ['401', 'Titular PF – SLU'], ['309', 'Procurador'], ['204', 'Conselheiro de Administração'], ['313', 'Liquidante'], ['312', 'Inventariante'], ['999', 'Outros']];
+  const rsC = (c) => (c ? (Number(c) / 100).toFixed(2).replace('.', ',') : '');
+  const Y672C = [['capitalAnt', 'Capital — fim do ano anterior'], ['capital', 'Capital — fim do ano'], ['estoqueAnt', 'Estoques — ano anterior'], ['estoque', 'Estoques — fim do ano'],
+    ['caixaAnt', 'Caixa e bancos — ano anterior'], ['caixa', 'Caixa e bancos — fim do ano'], ['aplicAnt', 'Aplicações — ano anterior'], ['aplic', 'Aplicações — fim do ano'],
+    ['receberAnt', 'A receber — ano anterior'], ['receber', 'A receber — fim do ano'], ['pagarAnt', 'A pagar — ano anterior'], ['pagar', 'A pagar — fim do ano'],
+    ['comprasMerc', 'Compras de mercadorias no ano'], ['comprasAtivo', 'Compras de ativo não circulante'], ['receitasNaoTrib', 'Receitas não tributáveis / só na fonte'], ['totalAtivo', 'Total do ativo — fim do ano']];
+  /* para onde cada alerta leva (alerta é clicável) */
+  function ecfDestino(t) {
+    if (/cadastro|Razão social|CNPJ da empresa/.test(t)) return `KCont.editar(${K.ct.empresa})`;
+    if (/Responsável técnico|CRC do contador|E-mail do contador/.test(t)) return `KCont.editar(${K.ct.empresa})`;
+    if (/apurado no Kronos|Nenhuma receita|PGE vai calcular|demais receitas/.test(t)) return `KCont.ecfPresumido()`;
+    if (/[Ss]ócio|Y600/.test(t)) return "KCont.ecfIr('kecf-socios')";
+    if (/[Ff]onte|Y570|retid/.test(t)) return "KCont.ecfIr('kecf-fontes')";
+    if (/Y672/.test(t)) return "KCont.ecfIr('kecf-y672')";
+    if (/assina|Telefone do contador|Critério|competência|COMPETÊNCIA/.test(t)) return "KCont.ecfIr('kecf-dados')";
+    return '';
+  }
+  async function ctEcf() {
+    const ano = K.ct.ecfAno = K.ct.ecfAno || new Date().getFullYear() - 1;
+    let r; try { r = await req('GET', urlCt(`/ecf?ano=${ano}`)); } catch (e) { return ctErro(e); }
+    if (K.ct.sub !== 'ecf') return;
+    K.ct.ecf = { socios: (r.config.socios || []).map((x) => ({ ...x })), fontes: (r.config.fontes || []).map((x) => ({ ...x })), r };
+    ctEcfDesenhar();
+  }
+  function ctEcfDesenhar() {
+    const r = K.ct.ecf.r, ed = pode('contabil'), c = r.config || {}, rp = c.responsavel || {}, pv = r.previa || {}, rs = pv.resumo, dis = ed ? '' : 'disabled';
+    const lista = (xs, cor) => xs.map((x) => { const d = ecfDestino(x); return `<li style="color:${cor};margin:3px 0">${d ? `<a href="javascript:void 0" onclick="${d}" style="color:inherit;text-decoration:underline">${esc(x)}</a>` : esc(x)}</li>`; }).join('');
+    const presumido = !!r.presumido;
+    const tri = rs ? `<div style="overflow-x:auto"><table class="data-table kc-tabela" style="min-width:640px"><thead><tr><th>Trim.</th><th>Receita bruta</th><th>Base IRPJ</th><th>IRPJ + adicional</th><th>IRRF</th><th>IRPJ a pagar</th><th>Base CSLL</th><th>CSLL</th><th>CSLL a pagar</th></tr></thead><tbody>
+      ${rs.trimestres.map((t) => `<tr><td>${t.per}</td><td>${brl(t.receitaIrpjC)}</td><td>${brl(t.baseIrpjC)}</td><td>${brl(t.irpjC + t.adicionalC)}</td><td>${brl(t.retIrpjC)}</td><td><b>${brl(t.irpjPagarC)}</b></td><td>${brl(t.baseCsllC)}</td><td>${brl(t.csllC)}</td><td><b>${brl(t.csllPagarC)}</b></td></tr>`).join('')}
+      </tbody></table></div>${rs.trimestres.some((t) => t.ajusteLc224.irpjC || t.ajusteLc224.csllC) ? `<p class="kc-ajuda">Ajuste anual da LC 224/2025 no último trimestre (pago a maior nos anteriores): IRPJ ${brl(rs.trimestres[rs.trimestres.length - 1].ajusteLc224.irpjC)} · CSLL ${brl(rs.trimestres[rs.trimestres.length - 1].ajusteLc224.csllC)}.</p>` : ''}` : '';
+    const socio = (s, i) => `<div class="kc-ecf-item" style="border:1px solid #ddd;border-radius:8px;padding:10px;margin:8px 0">
+      <div class="kc-filtros">
+        <div class="form-group"><label>Nome</label><input data-s="${i}" data-k="nome" value="${esc(s.nome || '')}" ${dis}></div>
+        <div class="form-group"><label>Tipo</label><select data-s="${i}" data-k="tipo" ${dis} onchange="KCont.ecfLer();KCont.ecfRedesenhar()"><option value="PF" ${s.tipo !== 'PJ' ? 'selected' : ''}>Pessoa física</option><option value="PJ" ${s.tipo === 'PJ' ? 'selected' : ''}>Pessoa jurídica</option></select></div>
+        <div class="form-group"><label>${s.tipo === 'PJ' ? 'CNPJ' : 'CPF'}</label><input data-s="${i}" data-k="doc" value="${esc(s.doc || '')}" inputmode="numeric" ${dis}></div>
+        <div class="form-group"><label>Qualificação</label><select data-s="${i}" data-k="qualif" ${dis}>${Object.entries((r.qualificacoes || {}).y600 ? r.qualificacoes.y600[s.tipo === 'PJ' ? 'PJ' : 'PF'] : {}).map(([k, t]) => `<option value="${k}" ${s.qualif === k ? 'selected' : ''}>${k} — ${esc(t)}</option>`).join('')}</select></div>
+        <div class="form-group"><label>% do capital</label><input data-s="${i}" data-k="percCap" value="${s.percCap == null ? '' : esc(String(s.percCap).replace('.', ','))}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>Entrada / última alteração</label><input type="date" data-s="${i}" data-k="dtAlt" value="${esc(s.dtAlt || '')}" ${dis}></div>
+        <div class="form-group"><label>Saída (se saiu no ano)</label><input type="date" data-s="${i}" data-k="dtFim" value="${esc(s.dtFim || '')}" ${dis}></div>
+        <div class="form-group"><label>Pró-labore / remuneração (R$)</label><input data-s="${i}" data-k="remTrabC" data-m="1" value="${rsC(s.remTrabC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>Lucros/dividendos pagos (R$)</label><input data-s="${i}" data-k="lucDivC" data-m="1" value="${rsC(s.lucDivC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>Juros s/ capital próprio (R$)</label><input data-s="${i}" data-k="jurCapC" data-m="1" value="${rsC(s.jurCapC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>Demais rendimentos (R$)</label><input data-s="${i}" data-k="demRendC" data-m="1" value="${rsC(s.demRendC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>IR retido (R$)</label><input data-s="${i}" data-k="irRetC" data-m="1" value="${rsC(s.irRetC)}" inputmode="decimal" ${dis}></div>
+      </div>${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.ecfRemover('socios',${i})"><i class="fa-solid fa-trash"></i> Remover</button>` : ''}</div>`;
+    const fonte = (f, i) => `<div class="kc-ecf-item" style="border:1px solid #ddd;border-radius:8px;padding:10px;margin:8px 0">
+      <div class="kc-filtros">
+        <div class="form-group"><label>CNPJ da fonte pagadora</label><input data-f="${i}" data-k="cnpj" value="${esc(f.cnpj || '')}" inputmode="numeric" ${dis}></div>
+        <div class="form-group"><label>Nome</label><input data-f="${i}" data-k="nome" value="${esc(f.nome || '')}" ${dis}></div>
+        <div class="form-group"><label>Código da retenção</label><input data-f="${i}" data-k="codRec" value="${esc(f.codRec || '')}" inputmode="numeric" maxlength="4" placeholder="ex.: 1708, 5952" ${dis}></div>
+        <div class="form-group" style="align-self:end"><label style="display:flex;gap:8px;align-items:center;min-height:40px;text-align:left"><input type="checkbox" data-f="${i}" data-k="orgPub" ${f.orgPub ? 'checked' : ''} ${dis} style="width:auto;min-height:0"> Órgão público</label></div>
+        <div class="form-group"><label>Rendimento bruto (R$)</label><input data-f="${i}" data-k="rendimentoC" data-m="1" value="${rsC(f.rendimentoC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>IR retido (R$)</label><input data-f="${i}" data-k="irC" data-m="1" value="${rsC(f.irC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>CSLL retida (R$)</label><input data-f="${i}" data-k="csllC" data-m="1" value="${rsC(f.csllC)}" inputmode="decimal" ${dis}></div>
+      </div>${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.ecfRemover('fontes',${i})"><i class="fa-solid fa-trash"></i> Remover</button>` : ''}</div>`;
+    const y = c.y672 || {};
+    ctCorpo(`<div class="card" style="padding:16px">
+      <p class="kc-ajuda">A ECF (leiaute 12) do <b>Lucro Presumido</b>. O Kronos monta o arquivo de importação com as receitas e retenções do Lucro Presumido, o cadastro, os sócios e — no livro caixa — o movimento de Caixa/Bancos.
+        <b>No PGE da Receita você importa, ${r.tipEscPre === 'C' ? 'recupera a ECD do ano, ' : ''}confere, assina (e-CPF do contador + certificado de quem responde pela empresa) e transmite.</b> O Kronos não assina nem transmite.</p>
+      <p style="font-weight:700;margin:6px 0">${r.obrigacao && r.obrigacao.obrigada ? '📌 ' : 'ℹ️ '}${esc((r.obrigacao || {}).texto || '')}${r.prazo ? ` · prazo: ${dBR(r.prazo)}` : ''}</p>
+      <div class="kc-filtros"><label>Ano-calendário <input type="number" id="kecf-ano" value="${K.ct.ecfAno}" min="2025" max="2100" style="width:110px"></label>
+        <button type="button" class="btn btn-outline" onclick="KCont.ctEcfAno()"><i class="fa-solid fa-rotate"></i> Ver o ano</button></div>
+    </div>
+    <div class="card" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Prévia ${rs ? `(${dBR(rs.periodo.dtIni)} a ${dBR(rs.periodo.dtFin)})` : ''}</h3>
+      ${pv.ok ? `<p style="color:#1E7B34;font-weight:700">✓ O arquivo passa nas regras do manual que o Kronos confere — pronto para importar no PGE.</p>` : `<p style="color:#B3261E;font-weight:700">⚠ Falta resolver antes de gerar (toque no item para ir até ele):</p><ul>${lista(pv.erros || [], '#B3261E')}</ul>`}
+      ${(pv.avisos || []).length ? `<p style="font-weight:700;margin:8px 0 2px">Avisos (não impedem o arquivo):</p><ul>${lista(pv.avisos, '#8A4B00')}</ul>` : ''}
+      ${rs ? `<p class="kc-ajuda">${rs.tipEscPre === 'L' ? '📒 Livro caixa (sem ECD) — o arquivo leva o bloco Q' + (r.caixa ? ` (${r.caixa.movimentos} movimento(s) de Caixa/Bancos; saldo anterior ${brl(r.caixa.saldoAnteriorC)})` : '') + ' e o Y672.' : '📚 Escrituração contábil — no PGE, recupere a ECD do ano depois de importar (blocos C, E, J, K e o balanço vêm dela).'}
+        Receitas por ${rs.indRecReceita === '1' ? 'caixa' : 'competência'} · trimestres ${esc(rs.formaTribPer)} · ${pv.linhas ? pv.linhas + ' linhas' : ''}</p>
+        <p style="font-weight:700;margin:8px 0 4px">O que o PGE vai calcular (espelho das fórmulas da Receita):</p>${tri}
+        <p class="kc-ajuda">ℹ️ Os indicadores do registro 0020 vão todos "Não" (sem operações com o exterior, incentivos, atividade rural, comércio eletrônico, royalties…). Se a empresa tiver algum, marque no PGE.</p>` : ''}
+      <div id="kct-msg" class="form-msg kc-msg"></div>
+      ${ed ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.ctEcfBaixar(this)" ${pv.ok ? '' : 'disabled'}><i class="fa-solid fa-download"></i> Baixar ECF (.txt)</button></div>` : ''}
+    </div>
+    ${presumido ? `<div class="card" id="kecf-dados" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Quem assina</h3>
+      <p class="kc-ajuda">O contador (900) vem do <b>responsável técnico</b> do cadastro (nome, CPF, CRC, e-mail). A ECF aceita só 2 signatários: o contador e quem responde pela empresa.</p>
+      <div class="kc-filtros">
+        <div class="form-group"><label>Quem assina pela empresa</label><select id="kecf-qualif" ${dis}>${Q0930.map(([k, t]) => `<option value="${k}" ${String(rp.qualif || '205') === k ? 'selected' : ''}>${k} — ${esc(t)}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Nome</label><input id="kecf-rnome" value="${esc(rp.nome || '')}" ${dis}></div>
+        <div class="form-group"><label>CPF</label><input id="kecf-rcpf" value="${esc(rp.cpf || '')}" inputmode="numeric" ${dis}></div>
+        <div class="form-group"><label>E-mail</label><input id="kecf-remail" value="${esc(rp.email || '')}" ${dis}></div>
+        <div class="form-group"><label>Telefone</label><input id="kecf-rfone" value="${esc(rp.fone || '')}" inputmode="tel" ${dis}></div>
+        <div class="form-group"><label>Telefone do contador</label><input id="kecf-cfone" value="${esc(c.contadorFone || '')}" inputmode="tel" ${dis}></div>
+        <div class="form-group"><label>Receitas reconhecidas por</label><select id="kecf-ind" ${dis}><option value="" ${!c.indRecReceita ? 'selected' : ''}>Automático (${r.tipEscPre === 'C' ? 'competência' : 'caixa'})</option><option value="1" ${c.indRecReceita === '1' ? 'selected' : ''}>Regime de caixa</option><option value="2" ${c.indRecReceita === '2' ? 'selected' : ''}>Regime de competência</option></select></div>
+      </div>
+    </div>
+    <div class="card" id="kecf-socios" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Sócios, titular e dirigentes (Y600)</h3>
+      <p class="kc-ajuda">Obrigatório no Lucro Presumido. Valores do ano (pró-labore, lucros pagos…) — informe mesmo quando zero.${c.sociosHerdados ? ' <b>Trazidos do ano anterior com os valores zerados: confira.</b>' : ''}</p>
+      <div id="kecf-socios-lista">${K.ct.ecf.socios.map(socio).join('') || '<p class="kc-ajuda">Nenhum sócio informado.</p>'}</div>
+      ${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.ecfMais('socios')"><i class="fa-solid fa-plus"></i> Sócio ou dirigente</button>` : ''}
+    </div>
+    <div class="card" id="kecf-fontes" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Fontes pagadoras com retenção (Y570)</h3>
+      <p class="kc-ajuda">Obrigatório quando houve IR ou CSLL retidos no ano (as retenções dos meses estão no Lucro Presumido). Uma linha por fonte e código de retenção.</p>
+      <div>${K.ct.ecf.fontes.map(fonte).join('') || '<p class="kc-ajuda">Nenhuma fonte informada.</p>'}</div>
+      ${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.ecfMais('fontes')"><i class="fa-solid fa-plus"></i> Fonte pagadora</button>` : ''}
+    </div>
+    ${r.tipEscPre === 'L' ? `<div class="card" id="kecf-y672" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Outras informações do livro caixa (Y672)</h3>
+      <p class="kc-ajuda">Saldos do fim do ano anterior e do fim do ano — ao menos um valor. Deixe em branco o que não houver.</p>
+      <div class="kc-filtros">${Y672C.map(([k, t]) => `<div class="form-group"><label>${esc(t)} (R$)</label><input data-y="${k}" value="${rsC(y[k])}" inputmode="decimal" ${dis}></div>`).join('')}
+        <div class="form-group"><label>Avaliação dos estoques</label><select id="kecf-estoq" ${dis}><option value="">—</option>${Object.entries((r.qualificacoes || {}).estoque || {}).map(([k, t]) => `<option value="${k}" ${String(y.avalEstoque || '') === k ? 'selected' : ''}>${k} — ${esc(t)}</option>`).join('')}</select></div>
+      </div></div>` : ''}
+    <div class="card" style="padding:16px;margin-top:14px">
+      <div id="kecf-msg" class="form-msg kc-msg"></div>
+      ${ed ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.ctEcfSalvar(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar dados da ECF de ${K.ct.ecfAno}</button></div>` : ''}
+    </div>` : ''}`);
+  }
+  /* lê o que está digitado nos blocos de sócios/fontes para o estado (antes de redesenhar, para não perder nada) */
+  function ecfLer() {
+    const E = K.ct.ecf; if (!E) return;
+    const c = E.r.config || (E.r.config = {}), g = (id) => document.getElementById(id);
+    if (g('kecf-rnome')) {
+      c.responsavel = { qualif: g('kecf-qualif').value, nome: g('kecf-rnome').value, cpf: g('kecf-rcpf').value, email: g('kecf-remail').value, fone: g('kecf-rfone').value };
+      c.contadorFone = g('kecf-cfone').value; c.indRecReceita = g('kecf-ind').value;
+    }
+    if (g('kecf-estoq')) {
+      const y = { avalEstoque: g('kecf-estoq').value };
+      document.querySelectorAll('[data-y]').forEach((el) => { const v = centDe(el.value); y[el.dataset.y] = Number.isNaN(v) ? 0 : v; });
+      c.y672 = y;
+    }
+    document.querySelectorAll('[data-s]').forEach((el) => { const s = E.socios[Number(el.dataset.s)]; if (!s) return; s[el.dataset.k] = el.dataset.m ? centDe(el.value) : el.value.trim(); });
+    const Q = (E.r.qualificacoes || {}).y600 || {};
+    E.socios.forEach((s) => { const t = s.tipo === 'PJ' ? 'PJ' : 'PF'; if (Q[t] && !Q[t][s.qualif]) s.qualif = t === 'PJ' ? '04' : '02'; });
+    document.querySelectorAll('[data-f]').forEach((el) => { const f = E.fontes[Number(el.dataset.f)]; if (!f) return; f[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.dataset.m ? centDe(el.value) : el.value.trim(); });
+  }
+  function ecfRedesenhar() { const y = window.scrollY; ctEcfDesenhar(); window.scrollTo(0, y); }
+  function ecfMais(lista) {
+    ecfLer();
+    K.ct.ecf[lista].push(lista === 'socios' ? { tipo: 'PF', qualif: '02', percCap: '' } : { orgPub: false });
+    ecfRedesenhar();
+  }
+  function ecfRemover(lista, i) { ecfLer(); K.ct.ecf[lista].splice(i, 1); ecfRedesenhar(); }
+  function ecfIr(id) { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  function ecfPresumido() { K.aba = 'fiscal'; K.fs.sub = 'presumido'; K.pr.empresa = K.ct.empresa; K.pr.ano = K.ct.ecfAno; K.pr.tri = 1; if (window.scrollTo) window.scrollTo(0, 0); abrir(); }
+  function ctEcfAno() { K.ct.ecfAno = Number(document.getElementById('kecf-ano').value) || K.ct.ecfAno; ctEcf(); }
+  async function ctEcfSalvar(btn) {
+    ecfLer();
+    const v = (id) => (document.getElementById(id) || { value: '' }).value.trim();
+    const bad = [...K.ct.ecf.socios, ...K.ct.ecf.fontes].some((x) => Object.entries(x).some(([k, val]) => /C$/.test(k) && Number.isNaN(val)));
+    const y672 = {}; let yBad = false;
+    document.querySelectorAll('[data-y]').forEach((el) => { const c = centDe(el.value); if (Number.isNaN(c)) yBad = true; y672[el.dataset.y] = c; });
+    y672.avalEstoque = v('kecf-estoq');
+    try {
+      await drgSubmit(btn, async () => {
+        if (bad || yBad) throw new Error('Há um valor em reais que não é número (use 1234,56).');
+        const corpo = { ano: K.ct.ecfAno, contadorFone: v('kecf-cfone'), indRecReceita: v('kecf-ind'),
+          responsavel: { qualif: v('kecf-qualif'), nome: v('kecf-rnome'), cpf: v('kecf-rcpf'), email: v('kecf-remail'), fone: v('kecf-rfone') },
+          socios: K.ct.ecf.socios.map((s) => ({ ...s, percCap: String(s.percCap == null ? '' : s.percCap).replace(',', '.') })), fontes: K.ct.ecf.fontes, y672 };
+        return (await req('PUT', urlCt('/ecf/config'), corpo)).mensagem;
+      }, { msg: 'kecf-msg', depois: ctEcf, espera: 1000 });
+    } catch (_) {}
+  }
+  async function ctEcfBaixar(btn) {
+    const ano = K.ct.ecfAno;
+    const emp = K.empresas.find((e) => e.id === K.ct.empresa) || {};
+    try {
+      await drgSubmit(btn, async () => { await baixarArq(urlCt(`/ecf.txt?ano=${ano}`), `ECF_${String(emp.cnpj || '').replace(/\D/g, '')}_${ano}.txt`); return '✓ ECF baixada — agora é importar no PGE, conferir, assinar e transmitir.'; }, { msg: 'kct-msg', texto: '⏳ Gerando a ECF... aguarde' });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso, buscarReceita, empVista, consultarTodas,
@@ -2368,7 +2528,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, ctEcfAno, ctEcfSalvar, ctEcfBaixar, ecfLer, ecfRedesenhar, ecfMais, ecfRemover, ecfIr, ecfPresumido, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

@@ -189,7 +189,8 @@
     if (typeof el === 'string') el = document.getElementById(el);
     if (!el) return;
     el.className = 'form-msg drg-msg--' + tipo;
-    el.textContent = (tipo === 'ok' ? '✓ ' : '⚠ ') + texto;
+    // a mensagem do servidor costuma já vir com ✓/⚠: não duplica o sinal
+    el.textContent = (tipo === 'ok' ? '✓ ' : '⚠ ') + String(texto == null ? '' : texto).replace(/^\s*[✓⚠]️?\s*/, '');
     el.hidden = false;
   }
   function drgMsgLimpa(el) {

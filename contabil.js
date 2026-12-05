@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.12.0';
+  const VERSAO_TELA = '0.13.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1679,12 +1679,14 @@
   async function telaFiscal() {
     if (!naAba('fiscal')) return;
     try { if (!K.empresas.length) K.empresas = (await req('GET', '/empresas')).empresas || []; } catch (e) { return corpo(erroCard(e.message)); }
+    if (K.fs.sub === 'notas') return telaNotas();
     const simples = K.empresas.filter((e) => e.regime === 'simples');
-    if (!simples.length) return corpo('<div class="kc-vazio">Nenhuma empresa do Simples Nacional. O regime fica no cadastro da empresa (aba Empresas).</div>');
+    if (!simples.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa do Simples Nacional. O regime fica no cadastro da empresa (aba Empresas).</div>');
     if (!K.fs.empresa || !simples.some((e) => e.id === K.fs.empresa)) K.fs.empresa = simples[0].id;
     if (!K.fs.comp) K.fs.comp = compAnt(hojeISO().slice(0, 7), 1);
     let p; try { p = await req('GET', `/empresas/${K.fs.empresa}/simples`); } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('fiscal')) return;
+    if (!naAba('fiscal') || K.fs.sub === 'notas') return;
     K.fs.p = p;
     const ed = pode('fiscal');
     const cfg = p.config || {};
@@ -1696,7 +1698,7 @@
     const rotAt = (k) => (k === 'R' ? 'Fator R' : 'Anexo ' + k);
     const chk = (k, n) => `<label style="display:flex;flex-direction:row;gap:8px;align-items:center;text-align:left;cursor:pointer;min-height:40px"><input type="checkbox" class="kfs-at" value="${k}" style="width:20px;height:20px;flex:0 0 20px;margin:0" ${ats.includes(k) ? 'checked' : ''} ${ed ? '' : 'disabled'}><span>${esc(n)}</span></label>`;
     const ap = (p.apuracoes || []).find((a) => a.competencia === K.fs.comp);
-    corpo(`<div class="card" style="padding:16px;margin:0 0 14px">
+    corpo(`${fsSubBar()}<div class="card" style="padding:16px;margin:0 0 14px">
         <div class="kc-filtros"><label>Empresa <select onchange="KCont.fsEmpresa(this.value)">${simples.map((e) => `<option value="${e.id}" ${e.id === K.fs.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
           <label>Competência <input type="month" value="${K.fs.comp}" onchange="KCont.fsComp(this.value)"></label></div>
         <h3 style="margin:12px 0 6px">Simples Nacional — configuração</h3>
@@ -1770,6 +1772,113 @@
         return 'Arquivo baixado.';
       }, { msg: 'kfs-msg' });
     } catch (_) {}
+  }
+
+  /* ── F4b: notas fiscais (NF-e) da empresa — A1 da empresa, busca na SEFAZ, importação de XML, receita para o Simples ── */
+  const fsSubBar = () => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px">
+      <button type="button" class="btn ${K.fs.sub !== 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
+      <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais (NF-e)</button></div>`;
+  function fsSub(s) { K.fs.sub = s; if (window.scrollTo) window.scrollTo(0, 0); telaFiscal(); }
+  async function baixarArq(caminho, nome, msgId) {
+    const fu = firebase.auth().currentUser;
+    const r = await fetch(`${api()}/contabil/api${caminho}`, { headers: { Authorization: 'Bearer ' + (await fu.getIdToken()) } });
+    if (!r.ok) { let j = null; try { j = await r.json(); } catch (_) {} throw new Error((j && j.erro) || 'Erro ' + r.status); }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = nome;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    return 'Arquivo baixado.';
+  }
+  async function telaNotas() {
+    if (!naAba('fiscal')) return;
+    const ativas = K.empresas.filter((e) => e.ativa !== false);
+    if (!ativas.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa cadastrada.</div>');
+    if (!K.fs.empresa || !ativas.some((e) => e.id === K.fs.empresa)) K.fs.empresa = ativas[0].id;
+    if (!K.fs.comp) K.fs.comp = compAnt(hojeISO().slice(0, 7), 1);
+    let p; try { p = await req('GET', `/empresas/${K.fs.empresa}/nfe?competencia=${K.fs.comp}`); } catch (e) { return corpo(fsSubBar() + erroCard(e.message)); }
+    if (!naAba('fiscal') || K.fs.sub !== 'notas') return;
+    K.fs.n = p;
+    const ed = pode('fiscal');
+    const emp = ativas.find((e) => e.id === K.fs.empresa) || {};
+    const c = p.certificado;
+    const certHtml = c ? `<div class="kc-filtros"><span>🔐 <b>${esc(c.titular)}</b></span><span>válido até ${esc(String(c.validade || '').split('-').reverse().join('/'))}</span>${c.vencido ? '<span class="kc-badge" style="background:#FFEBEE;color:#C62828">vencido</span>' : '<span class="kc-badge">no cofre</span>'}</div>`
+      : '<div class="kc-aviso">Sem certificado: a busca na SEFAZ precisa do A1 da PRÓPRIA empresa (a SEFAZ só entrega a nota a quem é parte dela). A importação de XML funciona sem ele.</div>';
+    const cur = p.cursor;
+    const espera = cur && cur.liberadoEm && new Date(cur.liberadoEm) > new Date() ? Math.ceil((new Date(cur.liberadoEm) - new Date()) / 60000) : 0;
+    const rc = p.receita || {};
+    const linha = (d) => `<tr${d.cancelada ? ' style="opacity:.55;text-decoration:line-through"' : ''}><td>${esc(String(d.dhEmi || '').slice(0, 10).split('-').reverse().join('/'))}</td>
+      <td>${d.direcao === 'saida' ? '⬆️ saída' : '⬇️ entrada'}${d.tipo === 'resumo' ? ' <span class="kc-badge" title="A SEFAZ entrega só o resumo até a ciência da operação">resumo</span>' : ''}${d.cancelada ? ' <span class="kc-badge" style="background:#FFEBEE;color:#C62828">cancelada</span>' : ''}</td>
+      <td>${esc(d.direcao === 'saida' || d.emitCnpj === emp.cnpj ? (d.destNome || d.destDoc) : (d.emitNome || d.emitCnpj))}<div class="kc-ajuda" style="margin:0;font-size:11px;word-break:break-all">${esc(d.chave)}</div></td>
+      <td style="text-align:right;white-space:nowrap">${v2(d.valorC)}</td>
+      <td style="text-align:right;white-space:nowrap">${d.vendaC ? v2(d.vendaC) : d.devolucaoC ? '−' + v2(d.devolucaoC) : '—'}</td>
+      <td>${d.tipo === 'nfe' ? `<button type="button" class="btn btn-sm btn-outline" onclick="KCont.nfXml(this,${d.id},'${esc(d.chave)}')"><i class="fa-solid fa-file-code"></i> XML</button>` : ''}</td></tr>`;
+    corpo(`${fsSubBar()}<div class="card" style="padding:16px;margin:0 0 14px">
+        <div class="kc-filtros"><label>Empresa <select onchange="KCont.fsEmpresa(this.value)">${ativas.map((e) => `<option value="${e.id}" ${e.id === K.fs.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
+          <label>Competência <input type="month" value="${K.fs.comp}" onchange="KCont.fsComp(this.value)"></label></div>
+        <h3 style="margin:12px 0 6px">Certificado A1 da empresa</h3>${certHtml}
+        ${ed ? `<div class="form-row"><div class="form-group"><label>Arquivo .pfx / .p12</label><input type="file" id="knf-pfx" accept=".pfx,.p12"></div>
+          <div class="form-group"><label>🔐 Senha do certificado</label><input type="password" id="knf-senha" autocomplete="new-password"></div></div>
+          <div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.nfCert(this)"><i class="fa-solid fa-lock"></i> ${c ? 'Trocar certificado' : 'Guardar certificado no cofre'}</button>
+          ${c ? '<button type="button" class="btn btn-outline" onclick="KCont.nfCertRemover(this)"><i class="fa-solid fa-trash"></i> Remover certificado</button>' : ''}</div>` : ''}
+        <div id="knf-msg-cert" class="form-msg kc-msg"></div></div>
+      <div class="card" style="padding:16px;margin:0 0 14px">
+        <h3 style="margin:0 0 6px">Buscar e importar notas</h3>
+        <p class="kc-ajuda"><b>Buscar na SEFAZ</b> traz as notas que fornecedores emitiram CONTRA a empresa (compras) e os cancelamentos — ambiente de ${esc(p.ambiente)}. As notas que a empresa EMITIU (vendas) não vêm da SEFAZ: importe os XMLs do sistema emissor dela. ${emp.uf ? '' : '<b style="color:#C62828">Falta a UF no cadastro da empresa — a SEFAZ exige.</b>'}</p>
+        ${cur ? `<p class="kc-ajuda">Última consulta: ${esc(new Date(cur.em).toLocaleString('pt-BR'))} — ${esc(cur.cStat || '')} ${esc(cur.motivo || '')}${espera ? ` · próxima liberada em ${espera} min (regra da SEFAZ: 1 hora sem nota nova)` : ''}</p>` : ''}
+        ${ed ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
+          <button type="button" class="btn btn-primary" ${c && !c.vencido ? '' : 'disabled title="Guarde o A1 da empresa antes"'} onclick="KCont.nfCapturar(this)"><i class="fa-solid fa-cloud-arrow-down"></i> Buscar na SEFAZ</button>
+          <label class="btn btn-outline" style="margin:0;cursor:pointer"><i class="fa-solid fa-file-import"></i> Importar XMLs (vendas e outras)<input type="file" hidden multiple accept=".xml,text/xml,application/xml" onchange="KCont.nfImportar(this)"></label></div>` : ''}
+        <div id="knf-msg" class="form-msg kc-msg"></div><div id="knf-res"></div></div>
+      <div class="card" style="padding:16px;margin:0 0 14px">
+        <h3 style="margin:0 0 6px">${K.fs.comp.split('-').reverse().join('/')}: receita pelas notas</h3>
+        <div class="kc-filtros"><span>Vendas <b>R$ ${v2(rc.vendaC || 0)}</b></span><span>Devoluções <b>− R$ ${v2(rc.devolucaoC || 0)}</b></span><span>Receita <b style="color:var(--primary,#1565C0)">R$ ${v2(rc.receitaC || 0)}</b></span>
+          <span>Entradas: ${p.entradas.quantidade} nota(s), R$ ${v2(p.entradas.valorC)}</span>${rc.outrasC ? `<span title="remessas, transferências, bonificações — não são receita">Outras saídas R$ ${v2(rc.outrasC)} (fora da receita)</span>` : ''}</div>
+        <p class="kc-ajuda">Receita = itens com CFOP de venda (vendas, vendas com ST, exportação e serviço em nota conjugada), pelo valor do produto menos desconto, sem as canceladas, menos as devoluções de venda.</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px">
+          ${ed && emp.regime === 'simples' ? `<button type="button" class="btn btn-primary" onclick="KCont.nfSimples(this)"><i class="fa-solid fa-share"></i> Levar a receita ao Simples</button>` : ''}
+          <button type="button" class="btn btn-outline" onclick="KCont.nfCsv(this)"><i class="fa-solid fa-file-csv"></i> Notas do mês (CSV)</button></div>
+        <div id="knf-msg-rec" class="form-msg kc-msg"></div></div>
+      <div class="card" style="padding:16px">${p.docs.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Emissão</th><th>Tipo</th><th>Quem</th><th style="text-align:right">Valor</th><th style="text-align:right">Na receita</th><th></th></tr></thead>
+        <tbody>${p.docs.map(linha).join('')}</tbody></table></div>` : '<div class="kc-vazio">Nenhuma nota nesta competência.</div>'}</div>`);
+  }
+  async function nfCert(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        const f = (document.getElementById('knf-pfx').files || [])[0];
+        if (!f) throw new Error('Escolha o arquivo do certificado (.pfx ou .p12).');
+        const pfx = await lerArquivo64(f);
+        return (await req('PUT', `/empresas/${K.fs.empresa}/nfe/certificado`, { pfx, senha: document.getElementById('knf-senha').value })).mensagem;
+      }, { msg: 'knf-msg-cert', texto: '⏳ Conferindo o certificado... aguarde', depois: telaNotas, espera: 1200 });
+    } catch (_) {}
+  }
+  async function nfCertRemover(btn) {
+    try { await drgSubmit(btn, async () => (await req('DELETE', `/empresas/${K.fs.empresa}/nfe/certificado`)).mensagem, { msg: 'knf-msg-cert', depois: telaNotas, espera: 900 }); } catch (_) {}
+  }
+  async function nfCapturar(btn) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/empresas/${K.fs.empresa}/nfe/capturar`, {})).mensagem, { msg: 'knf-msg', texto: '⏳ Consultando a SEFAZ... aguarde ~30s', depois: telaNotas, espera: 2500 }); } catch (_) {}
+  }
+  async function nfImportar(inp) {
+    const fs = [...(inp.files || [])]; if (!fs.length) return;
+    const lbl = inp.closest('label');
+    const msg = document.getElementById('knf-msg');
+    lbl.style.pointerEvents = 'none'; lbl.style.opacity = '.6';   // trava antes de ler (regra nº 1: sem envio duplicado)
+    msg.className = 'form-msg kc-msg'; msg.textContent = `⏳ Lendo ${fs.length} arquivo(s)... aguarde`;
+    try {
+      const arquivos = []; for (const f of fs) arquivos.push({ nome: f.name, xml: await f.text() });
+      const r = await req('POST', `/empresas/${K.fs.empresa}/nfe/importar`, { arquivos });
+      msg.className = 'form-msg kc-msg ok'; msg.style.color = '#2E7D32'; msg.textContent = '✓ ' + r.mensagem;
+      const ruins = (r.resultado || []).filter((x) => !x.ok || x.aviso);
+      setTimeout(async () => { await telaNotas(); const box = document.getElementById('knf-res');
+        if (box && ruins.length) box.innerHTML = `<div class="kc-aviso" style="margin-top:8px"><b>Atenção em ${ruins.length} arquivo(s):</b><ul style="margin:4px 0 0 18px">${ruins.map((x) => `<li>${esc(x.nome)}: ${esc(x.msg || x.aviso)}</li>`).join('')}</ul></div>`;
+        const m2 = document.getElementById('knf-msg'); if (m2) { m2.style.color = '#2E7D32'; m2.textContent = '✓ ' + r.mensagem; } }, 600);
+    } catch (e) { msg.className = 'form-msg kc-msg erro'; msg.style.color = '#C62828'; msg.textContent = e.message; lbl.style.pointerEvents = ''; lbl.style.opacity = ''; inp.value = ''; }
+  }
+  async function nfSimples(btn) {
+    try { await drgSubmit(btn, async () => (await req('POST', `/empresas/${K.fs.empresa}/nfe/levar-ao-simples`, { competencia: K.fs.comp })).mensagem, { msg: 'knf-msg-rec' }); } catch (_) {}
+  }
+  async function nfCsv(btn) {
+    try { await drgSubmit(btn, () => baixarArq(`/empresas/${K.fs.empresa}/nfe.csv?competencia=${K.fs.comp}`, `notas_${K.fs.empresa}_${K.fs.comp}.csv`), { msg: 'knf-msg-rec' }); } catch (_) {}
+  }
+  async function nfXml(btn, id, chave) {
+    try { await drgSubmit(btn, () => baixarArq(`/empresas/${K.fs.empresa}/nfe/${id}/xml`, `${chave}.xml`), { msg: 'knf-msg' }); } catch (_) {}
   }
 
   /* conciliação */
@@ -1922,7 +2031,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsSub, nfCert, nfCertRemover, nfCapturar, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

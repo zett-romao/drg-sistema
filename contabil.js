@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.14.0';
+  const VERSAO_TELA = '0.14.1';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1692,7 +1692,7 @@
     const cfg = p.config || {};
     const porComp = Object.fromEntries((p.meses || []).map((m) => [m.competencia, m]));
     const lin = []; for (let i = 12; i >= 0; i--) lin.push(compAnt(K.fs.comp, i));
-    const inp = (c, k, v, at) => `<input class="kfs-${k}" data-comp="${c}"${at ? ` data-at="${at}"` : ''} inputmode="decimal" value="${v ? esc(v2(v)) : ''}" ${ed ? '' : 'disabled'} style="width:100%;min-width:90px;text-align:right">`;
+    const inp = (c, k, v, at) => `<input class="kfs-${k}" data-comp="${c}"${at ? ` data-at="${at}"` : ''} inputmode="decimal" value="${v ? esc(v2(v)) : ''}" ${ed ? '' : 'disabled'}${at ? ' oninput="KCont.fsTot(this)"' : ''} style="width:100%;min-width:90px;text-align:right">`;
     const ats = cfg.atividades || [];
     const varias = ats.length > 1;
     const rotAt = (k) => (k === 'R' ? 'Fator R' : 'Anexo ' + k);
@@ -1747,6 +1747,14 @@
       if (k === 'receitaC' && i.dataset.at) (o.porAtividade = o.porAtividade || {})[i.dataset.at] = n; else o[k] = n;
     });
     return Object.values(out);
+  }
+  /* total da linha ao vivo (várias atividades): soma as colunas enquanto digita; valor inválido → "?" até corrigir */
+  function fsTot(inp) {
+    const c = inp.dataset.comp; const td = document.querySelector(`.kfs-tot[data-comp="${c}"]`); if (!td) return;
+    let soma = 0, ruim = false, algum = false;
+    document.querySelectorAll(`.kfs-rec[data-comp="${c}"]`).forEach((i) => { if (!String(i.value || '').trim()) return; algum = true; const n = centDe(i.value); if (Number.isNaN(n)) ruim = true; else soma += n; });
+    td.textContent = ruim ? '?' : algum ? v2(soma) : '';
+    td.title = ruim ? 'Valor inválido numa coluna — use 12.345,67' : '';
   }
   async function fsMeses(btn) {
     try { await drgSubmit(btn, async () => { const ms = fsLinhas(); if (!ms.length) throw new Error('Preencha ao menos um mês.'); return (await req('PUT', `/empresas/${K.fs.empresa}/simples/meses`, { meses: ms })).mensagem; }, { msg: 'kfs-msg', depois: telaFiscal, espera: 900 }); } catch (_) {}
@@ -2042,7 +2050,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsSub, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

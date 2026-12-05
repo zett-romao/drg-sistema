@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.19.0';
+  const VERSAO_TELA = '0.19.1';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -2290,13 +2290,24 @@
 
   /* 📚 F5b — SPED ECD: configuração do livro, prévia validada e o arquivo .txt para o PGE (o sistema não assina nem transmite) */
   const ASSIN = [['001', 'A própria empresa (e-CNPJ)'], ['205', 'Administrador'], ['203', 'Diretor'], ['801', 'Empresário'], ['401', 'Titular – PF – EIRELI'], ['309', 'Procurador'], ['313', 'Liquidante'], ['312', 'Inventariante'], ['999', 'Outros']];
+  /* para onde cada alerta da prévia da ECD leva (alerta é clicável) */
+  function ecdDestino(t) {
+    if (/telefone/i.test(t)) return "KCont.ecfIr('kecd-dados')";                       // o fone do contador fica nos dados do livro
+    if (/CNPJ da empresa|Razão social|UF da empresa|IBGE|Encerramento de atividade|Responsável técnico|^Contador/.test(t)) return `KCont.editar(${K.ct.empresa})`;
+    if (/NIRE|número de ordem|natureza do livro|assina|Responsável pela assinatura|responsável legal|substituta/i.test(t)) return "KCont.ecfIr('kecd-dados')";
+    if (/referencial/i.test(t)) return "KCont.ctSub('referencial')";
+    if (/encerramento|Encerrar|resultado com saldo/i.test(t)) return "KCont.ctSub('relatorios')";
+    if (/plano de contas|sintética|analítica|conta superior/i.test(t)) return "KCont.ctSub('plano')";
+    if (/[Ll]ançamento|saldo nem lançamento/.test(t)) return "KCont.ctSub('lancamentos')";
+    return '';
+  }
   async function ctEcd() {
     const ano = K.ct.ecdAno = K.ct.ecdAno || new Date().getFullYear() - 1;
     let r; try { r = await req('GET', urlCt(`/ecd?ano=${ano}`)); } catch (e) { return ctErro(e); }
     if (K.ct.sub !== 'ecd') return;
     const ed = pode('contabil'), c = r.config || {}, rp = c.responsavel || {}, ct = c.contador || {}, pv = r.previa || {}, rs = pv.resumo;
     const dis = ed ? '' : 'disabled';
-    const lista = (xs, cor) => xs.map((x) => `<li style="color:${cor};margin:3px 0">${esc(x)}</li>`).join('');
+    const lista = (xs, cor) => xs.map((x) => { const d = ecdDestino(x); return `<li style="color:${cor};margin:3px 0">${d ? `<a href="javascript:void 0" onclick="${d}" style="color:inherit;text-decoration:underline">${esc(x)}</a>` : esc(x)}</li>`; }).join('');
     ctCorpo(`<div class="card" style="padding:16px">
       <p class="kc-ajuda">A ECD (SPED Contábil, leiaute 9) é o Livro Diário digital do ano. O Kronos monta o arquivo inteiro a partir do plano, dos saldos e dos lançamentos;
         <b>quem valida, assina (e-CPF do contador e certificado de quem responde pela empresa) e transmite é você, no PGE da Receita</b>.</p>
@@ -2306,13 +2317,13 @@
         <button type="button" class="btn btn-outline" onclick="KCont.ctEcdAno()"><i class="fa-solid fa-rotate"></i> Ver o ano</button></div>
     </div>
     <div class="card" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Prévia ${pv.dtIni ? `(${dBR(pv.dtIni)} a ${dBR(pv.dtFin)})` : ''}</h3>
-      ${pv.ok ? `<p style="color:#1E7B34;font-weight:700">✓ O arquivo passa nas regras do validador que o Kronos replica — pronto para o PGE.</p>` : `<p style="color:#B3261E;font-weight:700">⚠ Falta resolver antes de gerar:</p><ul>${lista(pv.erros || [], '#B3261E')}</ul>`}
+      ${pv.ok ? `<p style="color:#1E7B34;font-weight:700">✓ O arquivo passa nas regras do validador que o Kronos replica — pronto para o PGE.</p>` : `<p style="color:#B3261E;font-weight:700">⚠ Falta resolver antes de gerar (toque no item para ir até ele):</p><ul>${lista(pv.erros || [], '#B3261E')}</ul>`}
       ${(pv.avisos || []).length ? `<p style="font-weight:700;margin:8px 0 2px">Avisos (não impedem o arquivo):</p><ul>${lista(pv.avisos, '#8A4B00')}</ul>` : ''}
       ${rs ? `<p class="kc-ajuda">${rs.lancamentos} lançamento(s) · ${rs.contas} conta(s) no plano do arquivo · ${pv.linhas} linhas · Ativo no fim: ${brl(rs.ativoC)} · Resultado: ${brl(rs.resultadoC)} · Plano referencial: ${esc(rs.referencial)}</p>` : ''}
       <div id="kct-msg" class="form-msg kc-msg"></div>
       ${ed ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.ctEcdBaixar(this)" ${pv.ok ? '' : 'disabled'}><i class="fa-solid fa-download"></i> Baixar ECD (.txt)</button></div>` : ''}
     </div>
-    <div class="card" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Dados do livro e dos signatários</h3>
+    <div class="card" id="kecd-dados" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Dados do livro e dos signatários</h3>
       <p class="kc-ajuda">O contador (signatário 900) vem do <b>responsável técnico</b> do cadastro do escritório: nome, CPF, CRC e e-mail. Aqui entram só o telefone e, se houver, a certidão de regularidade do CRC.</p>
       <div class="kc-filtros">
         <div class="form-group"><label>NIRE (Junta Comercial)</label><input id="kecd-nire" value="${esc(c.nire)}" ${dis} placeholder="11 dígitos — vazio para sociedade simples/cartório"></div>

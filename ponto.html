@@ -245,7 +245,7 @@
 <div class="screen active" id="screen-login">
   <div class="app-header">
     <img src="logo.png?v=3" class="app-logo" alt="D.R. Global">
-    <div class="app-title">D.R. Global Multi Services</div>
+    <div class="app-title" id="nome-empresa-login">D.R. Global Multi Services</div>
     <div class="app-subtitle">Ponto Eletrônico</div>
   </div>
   <div class="login-body">
@@ -271,7 +271,7 @@
   <div class="app-header-sm">
     <img src="logo.png?v=3" alt="">
     <div>
-      <div class="title">D.R. Global</div>
+      <div class="title" id="nome-empresa-topo">D.R. Global</div>
       <div class="sub">Ponto Eletrônico</div>
     </div>
     <button class="logout-btn" onclick="_pinAbrirTroca(false)" title="Trocar meu PIN" style="margin-right:6px">🔐 PIN</button>
@@ -617,11 +617,24 @@ function dbCol(name) {
 // não lê configuracoes/empresa), vale o último rótulo visto no aparelho ou: raiz = Posto, licença = Local.
 const _ROTULOS_PRESTA = ['Portaria', 'Facilities, portaria, limpeza e terceirização'];
 let _rotPosto = (()=>{ try{ return localStorage.getItem('kronos_rotulo_posto') || (_tenantId ? 'Local' : 'Posto'); }catch(_){ return _tenantId ? 'Local' : 'Posto'; } })();
+// Nome da empresa no topo e no login (#ramo-atividade): vem de configuracoes/publico (o master publica) e fica
+// guardado no aparelho. Sem nada guardado: a raiz segue "D.R. Global"; licença mostra só "Ponto Eletrônico".
+function _aplicarNomeEmpresa(){
+  if(!_tenantId) return;   // a raiz (D.R. Global) mantém o cabeçalho de sempre
+  let n = ''; try{ n = localStorage.getItem('kronos_nome_empresa') || ''; }catch(_){}
+  if(!n) n = 'Ponto Eletrônico';
+  const a = document.getElementById('nome-empresa-login'), b = document.getElementById('nome-empresa-topo');
+  if(a) a.textContent = n; if(b) b.textContent = n;
+  document.title = n + ' — Ponto Eletrônico';
+}
+try{ if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _aplicarNomeEmpresa); else _aplicarNomeEmpresa(); }catch(_){}
 async function _carregarRotuloPosto(){
   try{
     // 1º configuracoes/publico (só o rótulo, liberado ao colaborador); senão a configuração da empresa (staff).
     let e = null;
-    try{ const p = await dbCol('configuracoes').doc('publico').get(); if(p.exists && p.data().rotuloPosto){ _rotPosto = p.data().rotuloPosto === 'Local' ? 'Local' : 'Posto'; try{ localStorage.setItem('kronos_rotulo_posto', _rotPosto); }catch(_){} return; } }catch(_){}
+    try{ const p = await dbCol('configuracoes').doc('publico').get();
+      if(p.exists && p.data().nomeEmpresa){ try{ localStorage.setItem('kronos_nome_empresa', p.data().nomeEmpresa); }catch(_){} _aplicarNomeEmpresa(); }
+      if(p.exists && p.data().rotuloPosto){ _rotPosto = p.data().rotuloPosto === 'Local' ? 'Local' : 'Posto'; try{ localStorage.setItem('kronos_rotulo_posto', _rotPosto); }catch(_){} return; } }catch(_){}
     const s = await dbCol('configuracoes').doc('empresa').get(); if(!s.exists) return;
     e = s.data() || {};
     const presta = e.ramo ? e.ramo === 'prestadora' : (!_tenantId || _ROTULOS_PRESTA.includes(String(e.descricao||'').trim()));

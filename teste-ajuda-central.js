@@ -33,6 +33,12 @@ checa(caminhos.length >= 10, `${caminhos.length} caminhos de menu no manual`);
 checa(ruins.length === 0, 'todo caminho do manual existe no menu' + (ruins.length ? ' — revisar: ' + ruins.map(c => c.join(' › ')).join('; ') : ''));
 checa(/href="manual\.html"/.test(js) && /_cajManualTexto\(\)/.test(js), 'manual linkado na Central de Ajuda e lido pela IA');
 checa(!/D\.R\. Global/.test(man.replace(/<!--[\s\S]*?-->/g, '')), 'manual genérico (não cita a D.R. Global)');
+// 🚀 Guia de implantação: mesmos cuidados (caminhos reais, genérico).
+const impl = ler('manual_implantacao.html');
+const cImpl = [...impl.matchAll(/<span class="caminho">([^<]+)<\/span>/g)].map(m => m[1].replace(/&amp;/g, '&').split(' › '));
+const rImpl = cImpl.filter(c => c.length >= 2 && !c.slice(1).every(parte => itensMenu.some(m => m === parte.trim() || m.startsWith(parte.trim()) || parte.trim().startsWith(m))));
+checa(cImpl.length >= 6 && rImpl.length === 0, `guia de implantação: ${cImpl.length} caminhos, todos existem` + (rImpl.length ? ' — revisar: ' + rImpl.map(c => c.join(' › ')).join('; ') : ''));
+checa(!/D\.R\. Global|Firebase|pen drive/i.test(impl.replace(/<!--[\s\S]*?-->/g, '')), 'guia de implantação genérico e atual (sem D.R. Global, Firebase ou pen drive)');
 
 // Botão, script e versão.
 checa(/id="btn-central-ajuda"[^>]*onclick="abrirCentralAjuda\(\)"/.test(ler('index.html')), 'botão ❓ no topo chama abrirCentralAjuda()');

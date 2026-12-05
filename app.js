@@ -828,6 +828,7 @@ async function saveEmpresaConfig(){
       setTimeout(()=>location.reload(), 1500);
       return;
     }
+    try{ await _publicarRamo(true); }catch(_){}   // nome/ramo para o app do colaborador
     toast('Configurações salvas com sucesso!','success');
   } catch(e){
     toast('Erro ao salvar configurações: ' + e.message,'error');
@@ -952,7 +953,10 @@ function renderLinksAcesso(){
     {icon:'fa-clock',         cor:'#00897B', nome:'Colaborador', desc:'App de ponto eletrônico (instala no celular).', arq:'ponto.html'},
   ];
   el.innerHTML = links.map(l=>{
-    const url = base + l.arq;
+    // Licença: o link leva ?tenant= — sem ele o celular do colaborador/supervisor abre na empresa errada
+    // (a raiz). Cadastro e Painel do Operador não são de uma empresa. #links-acesso #multitenant
+    const _comTenant = DB.tenantId && !['cadastro.html','operator.html'].includes(l.arq);
+    const url = base + l.arq + (_comTenant ? ('?tenant=' + encodeURIComponent(DB.tenantId)) : '');
     return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #eef1f4">
       <div style="width:34px;height:34px;flex-shrink:0;border-radius:8px;display:flex;align-items:center;justify-content:center;background:${l.cor}1A;color:${l.cor}"><i class="fa-solid ${l.icon}"></i></div>
       <div style="flex:1;min-width:0">
@@ -31905,8 +31909,10 @@ const CCT_FUNCOES_DEFAULT = [
 async function _publicarRamo(forcar){
   if(!(Auth.currentUser && Auth.currentUser.role==='master')) return;
   const ramo=_ramo(), rotuloPosto=_VOCS[_ramoInfo().voc].Posto;
-  if(!forcar){ try{ const atual=await DB.getDoc('configuracoes','publico'); if(atual && atual.ramo===ramo && atual.rotuloPosto===rotuloPosto) return; }catch(_){} }
-  await DB.saveDoc('configuracoes','publico',{ ramo, rotuloPosto, atualizadoEm:new Date().toISOString() },true);
+  // O nome da empresa também vai: o app do colaborador mostra no topo (antes era "D.R. Global" fixo). #ramo-atividade
+  const nomeEmpresa=String((State.empresa&&State.empresa.nomeEmpresa)||'').trim().slice(0,80);
+  if(!forcar){ try{ const atual=await DB.getDoc('configuracoes','publico'); if(atual && atual.ramo===ramo && atual.rotuloPosto===rotuloPosto && (atual.nomeEmpresa||'')===nomeEmpresa) return; }catch(_){} }
+  await DB.saveDoc('configuracoes','publico',{ ramo, rotuloPosto, nomeEmpresa, atualizadoEm:new Date().toISOString() },true);
 }
 // 🔐 PIN do app do ponto (#pin-proprio): o colaborador cria o próprio (só o HASH fica no cadastro, gravado
 // pelo Worker). Esqueceu → o gestor ZERA: apaga pinHash/pin e ele volta a entrar com o final do CPF,

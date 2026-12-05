@@ -11,10 +11,14 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.11.0';
+  const VERSAO_TELA = '0.11.1';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
+  /* 🔒 o app.js declara `const Auth` / `const State` no topo do script: isso NÃO vira window.Auth / window.State.
+     Ler por window.* dava sempre vazio → o item "Contábil (escritório)" nunca aparecia em produção (04/12/2026). */
+  const gAuth = () => (typeof Auth !== 'undefined' ? Auth : window.Auth) || null;
+  const gState = () => (typeof State !== 'undefined' ? State : window.State) || null;
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtCnpj = (c) => { c = String(c || ''); return c.length === 14 ? `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}` : c; };
 
@@ -99,7 +103,7 @@
 
   /* Confere uma vez por usuário logado se o Contábil está disponível para ele. */
   async function checar() {
-    const u = window.Auth && Auth.currentUser;
+    const u = gAuth() && gAuth().currentUser;
     const chave = u ? (u.id || u.username || '') + '|' + api() : null;
     if (!chave || chave === K.checadoPara) return;
     K.checadoPara = chave;
@@ -313,8 +317,8 @@
       K.empresas = (await req('GET', '/empresas')).empresas || [];
     } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('acessos')) return;
-    const arq = (window.State && State.usuariosArquivados) || {};
-    const users = ((window.Auth && Auth.users) || []).filter((u) => u.role !== 'master' && !arq[u.id]);
+    const arq = (gState() && gState().usuariosArquivados) || {};
+    const users = ((gAuth() && gAuth().users) || []).filter((u) => u.role !== 'master' && !arq[u.id]);
     const linhas = users.map((u) => {
       const a = K.acessos.find((x) => x.uid === uidDe(u));
       const emp = !a ? '—' : (a.empresas === '*' ? 'todas' : `${(a.empresas || []).length} empresa(s)`);
@@ -331,7 +335,7 @@
     </div>`);
   }
   function acesso(uid) {
-    const u = ((window.Auth && Auth.users) || []).find((x) => uidDe(x) === uid) || {};
+    const u = ((gAuth() && gAuth().users) || []).find((x) => uidDe(x) === uid) || {};
     const a = K.acessos.find((x) => x.uid === uid) || { empresas: [], areas: {} };
     const todas = a.empresas === '*';
     const emps = K.empresas.map((e) => `<label><input type="checkbox" class="kc-emp" value="${e.id}" ${todas || (a.empresas || []).includes(e.id) ? 'checked' : ''} ${todas ? 'disabled' : ''}> ${esc(e.razaoSocial)} <small>${esc(fmtCnpj(e.cnpj))}</small></label>`).join('') || '<div class="kc-vazio">Cadastre empresas primeiro.</div>';
@@ -349,7 +353,7 @@
       </div>`);
   }
   async function salvarAcesso(btn, uid) {
-    const u = ((window.Auth && Auth.users) || []).find((x) => uidDe(x) === uid) || {};
+    const u = ((gAuth() && gAuth().users) || []).find((x) => uidDe(x) === uid) || {};
     const todas = document.getElementById('kc-todas').checked;
     const empresas = todas ? '*' : [...document.querySelectorAll('.kc-emp:checked')].map((c) => Number(c.value));
     const areas = {}; document.querySelectorAll('.kc-area').forEach((s) => { if (s.value) areas[s.dataset.area] = s.value; });
@@ -377,7 +381,7 @@
     try { [regs, conf] = await Promise.all([req('GET', '/auditoria'), req('GET', '/auditoria/conferir')]); }
     catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('auditoria')) return;
-    const nomeUid = (uid) => { const u = ((window.Auth && Auth.users) || []).find((x) => uidDe(x) === uid); return u ? (u.name || u.username) : uid; };
+    const nomeUid = (uid) => { const u = ((gAuth() && gAuth().users) || []).find((x) => uidDe(x) === uid); return u ? (u.name || u.username) : uid; };
     const linhas = (regs.registros || []).map((r) => `<tr><td style="white-space:nowrap">${esc(new Date(r.quando).toLocaleString('pt-BR'))}</td>
       <td>${esc(nomeUid(r.uid))}</td><td>${esc(ACAO_NOME[r.acao] || r.acao)}</td><td><small>${esc(r.dados && (r.dados.razaoSocial || r.dados.nome || (r.dados.depois && r.dados.depois.razaoSocial)) || r.alvo)}</small></td></tr>`).join('');
     corpo(`<div class="card" style="padding:16px">
@@ -1117,13 +1121,13 @@
   const nomeDe = (uid) => {
     if (!uid) return '—';
     const e = (K.equipe || []).find((x) => x.uid === uid);
-    const u = ((window.Auth && Auth.users) || []).find((x) => String(x.id) === uid || x.username === uid);
+    const u = ((gAuth() && gAuth().users) || []).find((x) => String(x.id) === uid || x.username === uid);
     return (e && e.nome) || (u && (u.name || u.username)) || uid;
   };
   async function carregarEquipe() {
     if (K.equipe) return;
     try { K.equipe = (await req('GET', '/equipe')).equipe || []; } catch (_) { K.equipe = []; }
-    for (const u of ((window.Auth && Auth.users) || [])) { const id = String(u.id || u.username); if (!K.equipe.some((x) => x.uid === id)) K.equipe.push({ uid: id, nome: u.name || u.username }); }
+    for (const u of ((gAuth() && gAuth().users) || [])) { const id = String(u.id || u.username); if (!K.equipe.some((x) => x.uid === id)) K.equipe.push({ uid: id, nome: u.name || u.username }); }
   }
   const selResp = (id, atual) => `<select id="${id}"><option value="">— ninguém —</option>${(K.equipe || []).map((u) => `<option value="${esc(u.uid)}" ${u.uid === atual ? 'selected' : ''}>${esc(u.nome || u.uid)}</option>`).join('')}</select>`;
   const selEmp = (id, atual, vazio) => `<select id="${id}"><option value="">${vazio || '— geral do escritório —'}</option>${(K.empresas || []).map((e) => `<option value="${e.id}" ${String(e.id) === String(atual) ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select>`;
@@ -1924,7 +1928,7 @@
     window.showSection = function (name) {
       if (name === 'kcontabil') montar();
       const r = showOriginal.apply(this, arguments);
-      if (name === 'kcontabil' && window.State && State.currentSection === 'kcontabil') abrir();
+      if (name === 'kcontabil' && gState() && gState().currentSection === 'kcontabil') abrir();
       return r;
     };
   }

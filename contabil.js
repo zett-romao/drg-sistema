@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.19.1';
+  const VERSAO_TELA = '0.20.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1780,13 +1780,14 @@
     try { if (!K.empresas.length) K.empresas = (await req('GET', '/empresas')).empresas || []; } catch (e) { return corpo(erroCard(e.message)); }
     if (K.fs.sub === 'notas') return telaNotas();
     if (K.fs.sub === 'presumido') return telaPresumido();
+    if (K.fs.sub === 'efd') return telaEfd();
     const simples = K.empresas.filter((e) => e.regime === 'simples');
     if (!simples.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa do Simples Nacional. O regime fica no cadastro da empresa (aba Empresas).</div>');
     if (!K.fs.empresa || !simples.some((e) => e.id === K.fs.empresa)) K.fs.empresa = simples[0].id;
     if (!K.fs.comp) K.fs.comp = compAnt(hojeISO().slice(0, 7), 1);
     let p; try { p = await req('GET', `/empresas/${K.fs.empresa}/simples`); } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('fiscal')) return;
-    if (!naAba('fiscal') || K.fs.sub === 'notas' || K.fs.sub === 'presumido') return;
+    if (!naAba('fiscal') || K.fs.sub === 'notas' || K.fs.sub === 'presumido' || K.fs.sub === 'efd') return;
     K.fs.p = p;
     const ed = pode('fiscal');
     const cfg = p.config || {};
@@ -1993,9 +1994,10 @@
 
   /* ── F4b: notas fiscais (NF-e) da empresa — A1 da empresa, busca na SEFAZ, importação de XML, receita para o Simples ── */
   const fsSubBar = () => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px">
-      <button type="button" class="btn ${K.fs.sub !== 'notas' && K.fs.sub !== 'presumido' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
+      <button type="button" class="btn ${!['notas', 'presumido', 'efd'].includes(K.fs.sub) ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
       <button type="button" class="btn ${K.fs.sub === 'presumido' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('presumido')"><i class="fa-solid fa-scale-balanced"></i> Lucro Presumido</button>
-      <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais</button></div>`;
+      <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais</button>
+      <button type="button" class="btn ${K.fs.sub === 'efd' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('efd')"><i class="fa-solid fa-file-export"></i> SPED — EFD-Contribuições</button></div>`;
   function fsSub(s) { K.fs.sub = s; if (window.scrollTo) window.scrollTo(0, 0); telaFiscal(); }
   async function baixarArq(caminho, nome, msgId) {
     const fu = firebase.auth().currentUser;
@@ -2526,6 +2528,125 @@
     } catch (_) {}
   }
 
+  /* 📑 F5e — SPED EFD-Contribuições (Lucro Presumido, cumulativo, consolidada): prévia do mês, dados próprios (retenções por
+   * fonte pagadora, modelo de documento e conta por atividade, emitido no caixa) e o arquivo para o PVA */
+  K.ef = { comp: null };
+  function efdDestino(t) {
+    if (/F600|fonte pagadora|Retenção \d|retenções por fonte|retido maior|retida/.test(t)) return "KCont.efdIr('kefd-fontes')";
+    if (/EMITIDOS/.test(t)) return "KCont.efdIr('kefd-emitidos')";
+    if (/Conta contábil|Critério/.test(t)) return "KCont.efdIr('kefd-dados')";
+    if (/cadastro|CNPJ da empresa|Razão social|IBGE|UF da empresa|0100|Responsável técnico|encerrou|começou/.test(t)) return `KCont.editar(${K.pr.empresa})`;
+    if (/apura|Fiscal › Lucro Presumido|sem receita|dispensad/.test(t)) return 'KCont.efdPresumido()';
+    return '';
+  }
+  async function telaEfd() {
+    const pres = K.empresas.filter((e) => e.regime === 'presumido');
+    if (!pres.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa no Lucro Presumido. A EFD-Contribuições pelo Kronos cobre, por enquanto, o Lucro Presumido (o regime fica no cadastro da empresa).</div>');
+    if (!K.pr.empresa || !pres.some((e) => e.id === K.pr.empresa)) K.pr.empresa = pres[0].id;
+    if (!K.ef.comp) K.ef.comp = compAnt(hojeISO().slice(0, 7), 1);
+    let r; try { r = await req('GET', `/empresas/${K.pr.empresa}/efd-contrib?competencia=${K.ef.comp}`); } catch (e) { return corpo(fsSubBar() + erroCard(e.message)); }
+    if (!naAba('fiscal') || K.fs.sub !== 'efd') return;
+    K.ef.r = r; K.ef.fontes = ((r.config || {}).fontes || []).map((x) => ({ ...x }));
+    efdDesenhar(pres);
+  }
+  function efdDesenhar(pres) {
+    pres = pres || K.empresas.filter((e) => e.regime === 'presumido');
+    const r = K.ef.r, ed = pode('fiscal'), dis = ed ? '' : 'disabled', c = r.config || {}, pv = r.previa || {}, rs = pv.resumo, tb = r.tabelas || {};
+    const lista = (xs, cor) => xs.map((x) => { const d = efdDestino(x); return `<li style="color:${cor};margin:3px 0">${d ? `<a href="javascript:void 0" onclick="${d}" style="color:inherit;text-decoration:underline">${esc(x)}</a>` : esc(x)}</li>`; }).join('');
+    const nomeAt = { comercio: 'Comércio / indústria', combustiveis: 'Revenda de combustíveis', hospitalar: 'Serviços hospitalares', passageiros: 'Transporte de passageiros', servicos: 'Serviços em geral', esc: 'Empresa Simples de Crédito' };
+    const ats = r.atividades || [];
+    const caixa = c.indRecReceita === '1';
+    const m = r.mes || {};
+    const resumo = rs ? `<div style="overflow-x:auto"><table class="data-table kc-tabela" style="min-width:560px"><thead><tr><th></th><th>Receita bruta</th><th>Contribuição</th><th>Retido (F600)</th><th>A recolher</th><th>Código DCTF</th></tr></thead><tbody>
+      <tr><td>PIS 0,65%</td><td>${brl(rs.receitaC)}</td><td>${brl(rs.pis.contC)}</td><td>${brl(rs.pis.retidoC)}</td><td><b>${brl(rs.pis.recolherC)}</b></td><td>${rs.pis.codigo}</td></tr>
+      <tr><td>Cofins 3%</td><td>${brl(rs.receitaC)}</td><td>${brl(rs.cofins.contC)}</td><td>${brl(rs.cofins.retidoC)}</td><td><b>${brl(rs.cofins.recolherC)}</b></td><td>${rs.cofins.codigo}</td></tr>
+      </tbody></table></div><p class="kc-ajuda">Critério: ${esc(rs.criterio)}${rs.outrasC ? ` · outras receitas ${brl(rs.outrasC)} (CST 08, natureza 901 — fora da receita bruta)` : ''} · conta contábil: ${esc(rs.contaContabil)} · ${pv.linhas} linhas</p>` : '';
+    const fonte = (f, i) => `<div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin:8px 0">
+      <div class="kc-filtros">
+        <div class="form-group"><label>CNPJ da fonte pagadora</label><input data-ef="${i}" data-k="cnpj" value="${esc(f.cnpj || '')}" ${dis}></div>
+        <div class="form-group"><label>Natureza da retenção</label><select data-ef="${i}" data-k="natureza" ${dis}><option value="">—</option>${Object.entries(tb.naturezas || {}).map(([k, t]) => `<option value="${k}" ${f.natureza === k ? 'selected' : ''}>${k} — ${esc(t)}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Data da retenção (opcional)</label><input type="date" data-ef="${i}" data-k="data" value="${esc(f.data || '')}" ${dis}></div>
+        <div class="form-group"><label>Base — valor bruto do serviço (R$)</label><input data-ef="${i}" data-k="baseC" data-m="1" value="${rsC(f.baseC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>PIS retido (R$)</label><input data-ef="${i}" data-k="pisC" data-m="1" value="${rsC(f.pisC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>Cofins retida (R$)</label><input data-ef="${i}" data-k="cofinsC" data-m="1" value="${rsC(f.cofinsC)}" inputmode="decimal" ${dis}></div>
+        <div class="form-group"><label>Código do DARF (opcional)</label><input data-ef="${i}" data-k="codRec" value="${esc(f.codRec || '')}" inputmode="numeric" maxlength="4" placeholder="ex.: 5952" ${dis}></div>
+      </div>${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.efdRemover(${i})"><i class="fa-solid fa-trash"></i> Remover</button>` : ''}</div>`;
+    const selModelo = (k) => `<select data-mod="${k}" ${dis}>${Object.entries(tb.modelos || {}).map(([mm, t]) => `<option value="${mm}" ${String((c.modelos || {})[k] || (tb.modeloPadrao || {})[k]) === mm ? 'selected' : ''}>${mm} — ${esc(t)}</option>`).join('')}</select>`;
+    const selConta = (k) => `<select data-cta="${k}" ${dis}>${(r.contas || []).map((cc) => `<option ${String((c.contas || {})[k] || (tb.contaPadrao || {})[k]) === cc ? 'selected' : ''}>${esc(cc)}</option>`).join('')}</select>`;
+    corpo(`${fsSubBar()}<div class="card" style="padding:16px">
+      <p class="kc-ajuda">A EFD-Contribuições do <b>Lucro Presumido</b> (PIS/Cofins cumulativos, escrituração consolidada — leiaute 006). O Kronos monta o arquivo com as receitas e retenções do mês digitadas em <b>Fiscal › Lucro Presumido</b>.
+        <b>No PVA da Receita você importa, confere, assina (certificado da empresa ou procurador) e transmite.</b> O Kronos não assina nem transmite. Vale até a competência 12/2026 — depois vem a CBS.</p>
+      <div class="kc-filtros"><label>Empresa <select onchange="KCont.efdEmpresa(this.value)">${pres.map((e) => `<option value="${e.id}" ${e.id === K.pr.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
+        <label>Competência <input type="month" id="kefd-comp" value="${esc(K.ef.comp)}" min="2025-01" max="2026-12"></label>
+        <button type="button" class="btn btn-outline" onclick="KCont.efdComp()"><i class="fa-solid fa-rotate"></i> Ver o mês</button></div>
+      <p style="font-weight:700;margin:6px 0">📌 Prazo de entrega: ${r.prazo ? dBR(r.prazo) : '—'} (10º dia útil do 2º mês seguinte)</p>
+    </div>
+    <div class="card" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Prévia de ${esc(K.ef.comp.split('-').reverse().join('/'))}</h3>
+      ${pv.ok ? `<p style="color:#1E7B34;font-weight:700">✓ O arquivo passa nas regras do Guia Prático que o Kronos confere — pronto para importar no PVA.</p>`
+        : pv.dispensada ? `<p style="color:#8A4B00;font-weight:700">ℹ️ Mês dispensado:</p><ul>${lista(pv.erros || [], '#8A4B00')}</ul>`
+        : `<p style="color:#B3261E;font-weight:700">⚠ Falta resolver antes de gerar (toque no item para ir até ele):</p><ul>${lista(pv.erros || [], '#B3261E')}</ul>`}
+      ${(pv.avisos || []).length ? `<p style="font-weight:700;margin:8px 0 2px">Avisos (não impedem o arquivo):</p><ul>${lista(pv.avisos, '#8A4B00')}</ul>` : ''}
+      ${resumo}
+      ${r.presumido && ed ? `<div class="kc-filtros"><div class="form-group"><label>Retificadora? Nº do recibo da escrituração anterior (deixe vazio para a original)</label><input id="kefd-recibo" maxlength="41" placeholder="41 caracteres, como no recibo" style="text-transform:uppercase"></div></div>` : ''}
+      <div id="kefd-msg-arq" class="form-msg kc-msg"></div>
+      ${ed && r.presumido ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.efdBaixar(this)" ${pv.ok ? '' : 'disabled'}><i class="fa-solid fa-download"></i> Baixar EFD-Contribuições (.txt)</button></div>` : ''}
+    </div>
+    ${r.presumido ? `<div class="card" id="kefd-dados" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Critério, documentos e contas</h3>
+      <div class="kc-filtros"><div class="form-group"><label>Receitas reconhecidas por (o mesmo da ECF)</label><select id="kefd-ind" ${dis}><option value="2" ${!caixa ? 'selected' : ''}>Regime de competência (F550)</option><option value="1" ${caixa ? 'selected' : ''}>Regime de caixa (F500/F525)</option></select></div></div>
+      ${ats.length ? `<p class="kc-ajuda">Modelo do documento que cada atividade emite (registro 1900)${r.comConta ? ' e a conta contábil da receita (a empresa entrega ECD: o arquivo leva a conta e o 0500)' : ' — sem ECD, o campo da conta vai com "Dispensa de ECD - IN RFB nº 1.774/2017"'}.</p>
+      <div style="overflow-x:auto"><table class="data-table kc-tabela"><thead><tr><th>Atividade</th><th>Documento emitido</th>${r.comConta ? '<th>Conta da receita</th>' : ''}</tr></thead><tbody>
+        ${ats.map((k) => `<tr><td>${esc(nomeAt[k] || k)}</td><td>${selModelo(k)}</td>${r.comConta ? `<td>${selConta(k)}</td>` : ''}</tr>`).join('')}
+        ${r.comConta ? `<tr><td>Outras receitas (financeiras…)</td><td>—</td><td>${selConta('outras')}</td></tr>` : ''}</tbody></table></div>`
+        : '<p class="kc-ajuda"><a href="javascript:void 0" onclick="KCont.efdPresumido()">Marque as atividades da empresa em Fiscal › Lucro Presumido.</a></p>'}
+    </div>
+    <div class="card" id="kefd-fontes" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Retenções de PIS/Cofins do mês (F600)</h3>
+      <p class="kc-ajuda">Digitado no Lucro Presumido para o mês: PIS retido <b>${brl(m.retPisC || 0)}</b> · Cofins retida <b>${brl(m.retCofinsC || 0)}</b>. Diga de quem foi cada retenção — a soma tem de bater.</p>
+      <div>${K.ef.fontes.map(fonte).join('') || '<p class="kc-ajuda">Nenhuma fonte informada.</p>'}</div>
+      ${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.efdMais()"><i class="fa-solid fa-plus"></i> Fonte pagadora</button>` : ''}
+    </div>
+    ${caixa ? `<div class="card" id="kefd-emitidos" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Documentos emitidos no mês (regime de caixa)</h3>
+      <p class="kc-ajuda">No caixa a receita do arquivo é a RECEBIDA (a do Lucro Presumido), mas o registro 1900 pede o total das notas EMITIDAS no mês, recebidas ou não.</p>
+      <div class="kc-filtros">${ats.map((k) => `<div class="form-group"><label>${esc(nomeAt[k] || k)} — emitido (R$)</label><input data-emit="${k}" value="${rsC((c.emitidos || {})[k])}" inputmode="decimal" ${dis}></div>`).join('')}</div></div>` : ''}
+    <div class="card" style="padding:16px;margin-top:14px">
+      <div id="kefd-msg" class="form-msg kc-msg"></div>
+      ${ed ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.efdSalvar(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar dados da EFD de ${esc(K.ef.comp.split('-').reverse().join('/'))}</button></div>` : ''}
+    </div>` : ''}`);
+  }
+  function efdLer() {
+    document.querySelectorAll('[data-ef]').forEach((el) => { const f = K.ef.fontes[Number(el.dataset.ef)]; if (!f) return; f[el.dataset.k] = el.dataset.m ? centDe(el.value) : el.value.trim(); });
+    const g = document.getElementById('kefd-ind'); if (g && K.ef.r.config) K.ef.r.config.indRecReceita = g.value;
+  }
+  function efdRedesenhar() { const y = window.scrollY; efdDesenhar(); window.scrollTo(0, y); }
+  function efdMais() { efdLer(); K.ef.fontes.push({ natureza: '03' }); efdRedesenhar(); }
+  function efdRemover(i) { efdLer(); K.ef.fontes.splice(i, 1); efdRedesenhar(); }
+  function efdIr(id) { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  function efdEmpresa(id) { K.pr.empresa = Number(id); telaEfd(); }
+  function efdComp() { const v = (document.getElementById('kefd-comp') || {}).value; if (/^\d{4}-\d{2}$/.test(v || '')) K.ef.comp = v; telaEfd(); }
+  function efdPresumido() { const [a, mm] = K.ef.comp.split('-').map(Number); K.fs.sub = 'presumido'; K.pr.ano = a; K.pr.tri = Math.ceil(mm / 3); if (window.scrollTo) window.scrollTo(0, 0); telaFiscal(); }
+  async function efdSalvar(btn) {
+    efdLer();
+    const modelos = {}, contas = {}, emitidos = {}; let bad = K.ef.fontes.some((f) => Object.entries(f).some(([k, v]) => /C$/.test(k) && Number.isNaN(v)));
+    document.querySelectorAll('[data-mod]').forEach((el) => { modelos[el.dataset.mod] = el.value; });
+    document.querySelectorAll('[data-cta]').forEach((el) => { contas[el.dataset.cta] = el.value; });
+    document.querySelectorAll('[data-emit]').forEach((el) => { if (el.value.trim() === '') return; const c = centDe(el.value); if (Number.isNaN(c)) bad = true; emitidos[el.dataset.emit] = c; });
+    try {
+      await drgSubmit(btn, async () => {
+        if (bad) throw new Error('Há um valor em reais que não é número (use 1234,56).');
+        return (await req('PUT', `/empresas/${K.pr.empresa}/efd-contrib/config`, { competencia: K.ef.comp, indRecReceita: (document.getElementById('kefd-ind') || {}).value || '2', modelos, contas, fontes: K.ef.fontes, emitidos })).mensagem;
+      }, { msg: 'kefd-msg', depois: telaEfd, espera: 1000 });
+    } catch (_) {}
+  }
+  async function efdBaixar(btn) {
+    const emp = K.empresas.find((e) => e.id === K.pr.empresa) || {};
+    const rec = ((document.getElementById('kefd-recibo') || {}).value || '').trim().toUpperCase();
+    try {
+      await drgSubmit(btn, async () => {
+        await baixarArq(`/empresas/${K.pr.empresa}/efd-contrib.txt?competencia=${K.ef.comp}${rec ? `&recibo=${encodeURIComponent(rec)}` : ''}`, `EFDCONTRIB_${String(emp.cnpj || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase()}_${K.ef.comp.replace('-', '')}${rec ? '_RETIF' : ''}.txt`);
+        return '✓ EFD-Contribuições baixada — agora é importar no PVA, conferir, assinar e transmitir.';
+      }, { msg: 'kefd-msg-arq', texto: '⏳ Gerando a EFD-Contribuições... aguarde' });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso, buscarReceita, empVista, consultarTodas,
@@ -2539,7 +2660,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, ctEcfAno, ctEcfSalvar, ctEcfBaixar, ecfLer, ecfRedesenhar, ecfMais, ecfRemover, ecfIr, ecfPresumido, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, ctEcfAno, ctEcfSalvar, ctEcfBaixar, ecfLer, ecfRedesenhar, ecfMais, ecfRemover, ecfIr, ecfPresumido, efdEmpresa, efdComp, efdSalvar, efdBaixar, efdMais, efdRemover, efdIr, efdPresumido, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

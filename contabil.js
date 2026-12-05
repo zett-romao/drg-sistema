@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.15.0';
+  const VERSAO_TELA = '0.16.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1809,12 +1809,15 @@
           <label>Trimestre <select onchange="KCont.prPeriodo(null, this.value)">${[1, 2, 3, 4].map((t) => `<option value="${t}" ${t === K.pr.tri ? 'selected' : ''}>${t}º trimestre</option>`).join('')}</select></label></div>
         <h3 style="margin:12px 0 6px">Lucro Presumido — atividades da empresa</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 14px">${Object.keys(p.atividades).map(chk).join('')}</div>
+        <div class="kc-filtros" style="margin-top:8px"><label>Início das atividades <input type="month" id="kpr-ini" value="${esc(p.config.inicioAtividade || '')}" ${ed ? '' : 'disabled'}></label>
+          <label>Encerramento <input type="month" id="kpr-fim" value="${esc(p.config.fimAtividade || '')}" ${ed ? '' : 'disabled'}></label></div>
+        <p class="kc-ajuda">Só se a empresa começou ou encerrou no meio do ano: o limite de R$ 5 milhões fica proporcional aos trimestres em atividade (IN RFB 2.305/2025, art. 15 §9º) e o adicional do IRPJ conta só os meses em atividade.</p>
         ${ed ? '<div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.prConfig(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar atividades</button></div>' : ''}
         <div id="kpr-msg-cfg" class="form-msg kc-msg"></div></div>
       <div class="card" style="padding:16px;margin:0 0 14px">
         <h3 style="margin:0 0 6px">Receitas do ${K.pr.tri}º trimestre de ${K.pr.ano}</h3>
         <p class="kc-ajuda">Receita bruta já sem devoluções, vendas canceladas e descontos incondicionais, separada por atividade (cada uma tem o seu percentual). "Outras receitas" = rendimentos financeiros, ganhos de capital e demais receitas — entram inteiras na base (Lei 9.430, art. 25 II).
-          Desde 2026 a parte da receita do ANO acima de R$ 5 milhões tem acréscimo na presunção (LC 224/2025: 10%; LC 239/2026: 20% a partir de 2027) — por isso preencha também os trimestres anteriores do ano.</p>
+          Desde 2026 a receita acima de R$ 1,25 milhão por trimestre (R$ 5 milhões no ano; o que um trimestre não usa passa para o seguinte) tem acréscimo na presunção (LC 224/2025: 10%; LC 239/2026: 20% a partir de 2027), com ajuste anual no 4º trimestre (IN RFB 2.305/2025, art. 15) — por isso preencha também os trimestres anteriores do ano.</p>
         ${ats.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Mês</th>${ats.map((k) => `<th style="text-align:right" title="${esc(nomeAt(k))}">${esc(nomeAt(k).split(/[,(]/)[0])}</th>`).join('')}<th style="text-align:right">Outras receitas</th>${RET.map(([, n]) => `<th style="text-align:right">${n}</th>`).join('')}</tr></thead>
           <tbody>${meses.map((c) => { const m = p.meses[c] || {}; return `<tr><td>${c.split('-').reverse().join('/')}</td>${ats.map((k) => `<td>${inp('kpr-rec', c, (m.receitas || {})[k], ` data-at="${k}"`)}</td>`).join('')}
             <td>${inp('kpr-out', c, m.outrasC)}</td>${RET.map(([k]) => `<td>${inp('kpr-ret', c, (m.retencoes || {})[k], ` data-k="${k}"`)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
@@ -1831,7 +1834,7 @@
   function presumidoHtml(a) {
     const q = (x, nome) => `<li><b>${nome} (DARF ${x.darf}):</b> R$ ${v2(x.totalC)} — quota única até ${x.quotaUnica.vencimento.split('-').reverse().join('/')}${x.emTres ? ` · ou 3 quotas: ${x.emTres.map((y) => `R$ ${v2(y.valorC)} até ${y.vencimento.split('-').reverse().join('/')}${y.juros ? ' + juros' : ''}`).join(' · ')}` : ''}</li>`;
     return `<h3 style="margin:0 0 6px">${a.periodo.replace('-T', ' — ')}º trimestre: IRPJ <span style="color:var(--primary,#1565C0)">R$ ${v2(a.irpjDevidoC)}</span> · CSLL <span style="color:var(--primary,#1565C0)">R$ ${v2(a.csllDevidoC)}</span></h3>
-      <div class="kc-filtros"><span>Receita R$ ${v2(a.receitaC)}</span><span>Base IRPJ R$ ${v2(a.baseIrpjC)}</span><span>Base CSLL R$ ${v2(a.baseCsllC)}</span>${a.adicionalC ? `<span>Adicional R$ ${v2(a.adicionalC)}</span>` : ''}${a.excedenteC ? `<span>Acima de R$ 5 mi/ano: R$ ${v2(a.excedenteC)}</span>` : ''}${a.lancamentoId || a.lancamento ? '<span class="kc-badge">lançado na contabilidade</span>' : ''}</div>
+      <div class="kc-filtros"><span>Receita R$ ${v2(a.receitaC)}</span><span>Base IRPJ R$ ${v2(a.baseIrpjC)}</span><span>Base CSLL R$ ${v2(a.baseCsllC)}</span>${a.adicionalC ? `<span>Adicional R$ ${v2(a.adicionalC)}</span>` : ''}${a.excedenteC ? `<span>Receita com acréscimo: R$ ${v2(a.excedenteC)}</span>` : ''}${a.ajuste ? `<span>Ajuste anual: −IRPJ R$ ${v2(a.ajuste.irpjC)} · −CSLL R$ ${v2(a.ajuste.csllC)}</span>` : ''}${a.restituirIrpjC || a.restituirCsllC ? `<span style="color:#1B5E20">A restituir/compensar: IRPJ R$ ${v2(a.restituirIrpjC || 0)} · CSLL R$ ${v2(a.restituirCsllC || 0)}</span>` : ''}${a.lancamentoId || a.lancamento ? '<span class="kc-badge">lançado na contabilidade</span>' : ''}</div>
       <ul style="margin:8px 0 0 18px">${q(a.quotas.irpj, 'IRPJ')}${q(a.quotas.csll, 'CSLL')}</ul>
       <ol style="margin:8px 0 0 18px">${(a.memoria || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
       ${(a.avisos || []).length ? `<p class="kc-ajuda" style="color:#8A4B00">⚠ ${(a.avisos || []).map(esc).join(' · ')}</p>` : ''}
@@ -1845,7 +1848,7 @@
   function prEmpresa(v) { K.pr.empresa = Number(v); telaPresumido(); }
   function prPeriodo(ano, tri) { if (ano) K.pr.ano = Number(ano); if (tri) K.pr.tri = Number(tri); telaPresumido(); }
   async function prConfig(btn) {
-    try { await drgSubmit(btn, async () => { await req('PUT', `/empresas/${K.pr.empresa}/presumido/config`, { atividades: [...document.querySelectorAll('.kpr-at:checked')].map((i) => i.value) }); return '✓ Atividades do Lucro Presumido salvas.'; }, { msg: 'kpr-msg-cfg', depois: telaPresumido, espera: 900 }); } catch (_) {}
+    try { await drgSubmit(btn, async () => { await req('PUT', `/empresas/${K.pr.empresa}/presumido/config`, { atividades: [...document.querySelectorAll('.kpr-at:checked')].map((i) => i.value), inicioAtividade: (document.getElementById('kpr-ini') || {}).value || '', fimAtividade: (document.getElementById('kpr-fim') || {}).value || '' }); return '✓ Atividades do Lucro Presumido salvas.'; }, { msg: 'kpr-msg-cfg', depois: telaPresumido, espera: 900 }); } catch (_) {}
   }
   function prLinhas() {
     const out = {};

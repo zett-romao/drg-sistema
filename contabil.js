@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.14.1';
+  const VERSAO_TELA = '0.15.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -51,7 +51,7 @@
     const sec = document.createElement('section');
     sec.id = 'section-kcontabil'; sec.className = 'section';
     sec.innerHTML = `
-      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança, NFS-e, operacional, contábil e fiscal (F1–F4) · tela ${VERSAO_TELA}</p></div></div>
+      <div class="page-header"><div><h2>Kronos Contábil</h2><p>Escritório → empresas-clientes · honorários, financeiro, cobrança, NFS-e, operacional, contábil e fiscal (F1–F5) · tela ${VERSAO_TELA}</p></div></div>
       <div class="kc-abas" id="kc-abas"></div>
       <div id="kc-corpo"></div>
       <div class="modal-overlay hidden" id="kc-modal" onclick="if(event.target===this)KCont.fechar()">
@@ -1469,14 +1469,14 @@
     if (!K.ct.de) { K.ct.de = h.slice(0, 4) + '-01-01'; K.ct.ate = h; }
     try { K.ct.contas = (await req('GET', urlCt('/contas'))).contas || []; } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('contabil')) return;
-    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['periodos', 'Períodos']];
+    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['referencial', 'Plano referencial (SPED)'], ['periodos', 'Períodos']];
     corpo(`<div class="card" style="padding:16px;margin:0 0 14px">
         <div class="kc-filtros"><label>Empresa <select id="kct-emp" onchange="KCont.ctEmpresa(this.value)">${K.empresas.map((e) => `<option value="${e.id}" ${e.id === K.ct.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
           <label>De <input type="date" id="kct-de" value="${K.ct.de}"></label><label>Até <input type="date" id="kct-ate" value="${K.ct.ate}"></label>
           <button type="button" class="btn btn-outline" onclick="KCont.ctFiltrar()"><i class="fa-solid fa-filter"></i> Aplicar</button></div>
         <div class="kc-acoes">${subs.map(([k, t]) => `<button type="button" class="btn ${K.ct.sub === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.ctSub('${k}')">${t}</button>`).join('')}</div>
       </div><div id="kct-corpo"><div class="kc-vazio">⏳ Carregando…</div></div>`);
-    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, periodos: ctPeriodos })[K.ct.sub]();
+    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, referencial: ctReferencial, periodos: ctPeriodos })[K.ct.sub]();
   }
   const ctCorpo = (html) => { const el = document.getElementById('kct-corpo'); if (el) el.innerHTML = html; };
   const ctErro = (e) => ctCorpo(erroCard(e.message));
@@ -1680,13 +1680,14 @@
     if (!naAba('fiscal')) return;
     try { if (!K.empresas.length) K.empresas = (await req('GET', '/empresas')).empresas || []; } catch (e) { return corpo(erroCard(e.message)); }
     if (K.fs.sub === 'notas') return telaNotas();
+    if (K.fs.sub === 'presumido') return telaPresumido();
     const simples = K.empresas.filter((e) => e.regime === 'simples');
     if (!simples.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa do Simples Nacional. O regime fica no cadastro da empresa (aba Empresas).</div>');
     if (!K.fs.empresa || !simples.some((e) => e.id === K.fs.empresa)) K.fs.empresa = simples[0].id;
     if (!K.fs.comp) K.fs.comp = compAnt(hojeISO().slice(0, 7), 1);
     let p; try { p = await req('GET', `/empresas/${K.fs.empresa}/simples`); } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('fiscal')) return;
-    if (!naAba('fiscal') || K.fs.sub === 'notas') return;
+    if (!naAba('fiscal') || K.fs.sub === 'notas' || K.fs.sub === 'presumido') return;
     K.fs.p = p;
     const ed = pode('fiscal');
     const cfg = p.config || {};
@@ -1782,9 +1783,116 @@
     } catch (_) {}
   }
 
+  /* ── F5: Lucro Presumido — receitas por atividade, IRPJ/CSLL do trimestre, PIS/COFINS do mês ── */
+  K.pr = { empresa: null, ano: null, tri: null };
+  async function telaPresumido() {
+    const pres = K.empresas.filter((e) => e.regime === 'presumido');
+    if (!pres.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa no Lucro Presumido. O regime fica no cadastro da empresa (aba Empresas).</div>');
+    if (!K.pr.empresa || !pres.some((e) => e.id === K.pr.empresa)) K.pr.empresa = pres[0].id;
+    if (!K.pr.ano) { const h = hojeISO(); const mm = Number(h.slice(5, 7)); const t = Math.ceil(mm / 3) - 1; K.pr.ano = t ? Number(h.slice(0, 4)) : Number(h.slice(0, 4)) - 1; K.pr.tri = t || 4; }
+    let p; try { p = await req('GET', `/empresas/${K.pr.empresa}/presumido?ano=${K.pr.ano}`); } catch (e) { return corpo(fsSubBar() + erroCard(e.message)); }
+    if (!naAba('fiscal') || K.fs.sub !== 'presumido') return;
+    K.pr.p = p;
+    const ed = pode('fiscal');
+    const ats = p.config.atividades || [];
+    const nomeAt = (k) => (p.atividades[k] || {}).nome || k;
+    const meses = [1, 2, 3].map((i) => `${K.pr.ano}-${String((K.pr.tri - 1) * 3 + i).padStart(2, '0')}`);
+    const inp = (cls, c, v, extra) => `<input class="${cls}" data-comp="${c}"${extra || ''} inputmode="decimal" value="${v ? esc(v2(v)) : ''}" ${ed ? '' : 'disabled'} style="width:100%;min-width:90px;text-align:right">`;
+    const RET = [['irpjC', 'IRPJ retido'], ['csllC', 'CSLL retida'], ['pisC', 'PIS retido'], ['cofinsC', 'COFINS retida']];
+    const chk = (k) => `<label style="display:flex;gap:8px;align-items:center;text-align:left;cursor:pointer;min-height:40px"><input type="checkbox" class="kpr-at" value="${k}" style="width:20px;height:20px;flex:0 0 20px;margin:0" ${ats.includes(k) ? 'checked' : ''} ${ed ? '' : 'disabled'}><span>${esc(p.atividades[k].nome)} <small>(IRPJ ${String(p.atividades[k].irpj).replace('.', ',')}% · CSLL ${String(p.atividades[k].csll).replace('.', ',')}%)</small></span></label>`;
+    const ap = (p.apuracoes || []).find((a) => a.tipo === 'irpj_csll' && a.periodo === `${K.pr.ano}-T${K.pr.tri}`);
+    const pcs = (p.apuracoes || []).filter((a) => a.tipo === 'pis_cofins' && meses.includes(a.periodo));
+    const anos = []; for (let a = Number(hojeISO().slice(0, 4)) + 1; a >= 2024; a--) anos.push(a);
+    corpo(`${fsSubBar()}<div class="card" style="padding:16px;margin:0 0 14px">
+        <div class="kc-filtros"><label>Empresa <select onchange="KCont.prEmpresa(this.value)">${pres.map((e) => `<option value="${e.id}" ${e.id === K.pr.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
+          <label>Ano <select onchange="KCont.prPeriodo(this.value, null)">${anos.map((a) => `<option ${a === K.pr.ano ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+          <label>Trimestre <select onchange="KCont.prPeriodo(null, this.value)">${[1, 2, 3, 4].map((t) => `<option value="${t}" ${t === K.pr.tri ? 'selected' : ''}>${t}º trimestre</option>`).join('')}</select></label></div>
+        <h3 style="margin:12px 0 6px">Lucro Presumido — atividades da empresa</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 14px">${Object.keys(p.atividades).map(chk).join('')}</div>
+        ${ed ? '<div class="kc-acoes"><button type="button" class="btn btn-outline" onclick="KCont.prConfig(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar atividades</button></div>' : ''}
+        <div id="kpr-msg-cfg" class="form-msg kc-msg"></div></div>
+      <div class="card" style="padding:16px;margin:0 0 14px">
+        <h3 style="margin:0 0 6px">Receitas do ${K.pr.tri}º trimestre de ${K.pr.ano}</h3>
+        <p class="kc-ajuda">Receita bruta já sem devoluções, vendas canceladas e descontos incondicionais, separada por atividade (cada uma tem o seu percentual). "Outras receitas" = rendimentos financeiros, ganhos de capital e demais receitas — entram inteiras na base (Lei 9.430, art. 25 II).
+          Desde 2026 a parte da receita do ANO acima de R$ 5 milhões tem acréscimo na presunção (LC 224/2025: 10%; LC 239/2026: 20% a partir de 2027) — por isso preencha também os trimestres anteriores do ano.</p>
+        ${ats.length ? `<div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Mês</th>${ats.map((k) => `<th style="text-align:right" title="${esc(nomeAt(k))}">${esc(nomeAt(k).split(/[,(]/)[0])}</th>`).join('')}<th style="text-align:right">Outras receitas</th>${RET.map(([, n]) => `<th style="text-align:right">${n}</th>`).join('')}</tr></thead>
+          <tbody>${meses.map((c) => { const m = p.meses[c] || {}; return `<tr><td>${c.split('-').reverse().join('/')}</td>${ats.map((k) => `<td>${inp('kpr-rec', c, (m.receitas || {})[k], ` data-at="${k}"`)}</td>`).join('')}
+            <td>${inp('kpr-out', c, m.outrasC)}</td>${RET.map(([k]) => `<td>${inp('kpr-ret', c, (m.retencoes || {})[k], ` data-k="${k}"`)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+        <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.prMeses(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar receitas</button>
+          <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="kpr-lancar" checked> lançar na contabilidade</label>
+          <button type="button" class="btn btn-primary" onclick="KCont.prApurar(this)"><i class="fa-solid fa-calculator"></i> Apurar IRPJ e CSLL do ${K.pr.tri}º tri</button>
+          <button type="button" class="btn btn-primary" onclick="KCont.prPisCofins(this)"><i class="fa-solid fa-calculator"></i> Apurar PIS/COFINS</button>` : ''}
+          <button type="button" class="btn btn-outline" onclick="KCont.prCsv(this)"><i class="fa-solid fa-file-csv"></i> Apurações (CSV)</button></div>`
+        : '<div class="kc-vazio">Marque e salve as atividades da empresa para lançar as receitas.</div>'}
+        <div id="kpr-msg" class="form-msg kc-msg"></div></div>
+      <div class="card" style="padding:16px;margin:0 0 14px" id="kpr-ap">${ap ? presumidoHtml(ap) : '<div class="kc-vazio">IRPJ e CSLL deste trimestre ainda não foram apurados.</div>'}</div>
+      <div class="card" style="padding:16px" id="kpr-pc">${pisCofinsHtml(pcs)}</div>`);
+  }
+  function presumidoHtml(a) {
+    const q = (x, nome) => `<li><b>${nome} (DARF ${x.darf}):</b> R$ ${v2(x.totalC)} — quota única até ${x.quotaUnica.vencimento.split('-').reverse().join('/')}${x.emTres ? ` · ou 3 quotas: ${x.emTres.map((y) => `R$ ${v2(y.valorC)} até ${y.vencimento.split('-').reverse().join('/')}${y.juros ? ' + juros' : ''}`).join(' · ')}` : ''}</li>`;
+    return `<h3 style="margin:0 0 6px">${a.periodo.replace('-T', ' — ')}º trimestre: IRPJ <span style="color:var(--primary,#1565C0)">R$ ${v2(a.irpjDevidoC)}</span> · CSLL <span style="color:var(--primary,#1565C0)">R$ ${v2(a.csllDevidoC)}</span></h3>
+      <div class="kc-filtros"><span>Receita R$ ${v2(a.receitaC)}</span><span>Base IRPJ R$ ${v2(a.baseIrpjC)}</span><span>Base CSLL R$ ${v2(a.baseCsllC)}</span>${a.adicionalC ? `<span>Adicional R$ ${v2(a.adicionalC)}</span>` : ''}${a.excedenteC ? `<span>Acima de R$ 5 mi/ano: R$ ${v2(a.excedenteC)}</span>` : ''}${a.lancamentoId || a.lancamento ? '<span class="kc-badge">lançado na contabilidade</span>' : ''}</div>
+      <ul style="margin:8px 0 0 18px">${q(a.quotas.irpj, 'IRPJ')}${q(a.quotas.csll, 'CSLL')}</ul>
+      <ol style="margin:8px 0 0 18px">${(a.memoria || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+      ${(a.avisos || []).length ? `<p class="kc-ajuda" style="color:#8A4B00">⚠ ${(a.avisos || []).map(esc).join(' · ')}</p>` : ''}
+      <p class="kc-ajuda">Os DARFs e a DCTFWeb continuam sendo gerados no portal da Receita; a 2ª e a 3ª quotas levam juros Selic + 1% calculados lá.</p>`;
+  }
+  function pisCofinsHtml(lst) {
+    if (!lst.length) return '<div class="kc-vazio">PIS/COFINS destes meses ainda não foram apurados.</div>';
+    return `<h3 style="margin:0 0 6px">PIS e COFINS cumulativos</h3><div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Mês</th><th style="text-align:right">Receita</th><th style="text-align:right">PIS (8109)</th><th style="text-align:right">COFINS (2172)</th><th>Vencimento</th></tr></thead>
+      <tbody>${lst.map((a) => `<tr><td>${a.periodo.split('-').reverse().join('/')}</td><td style="text-align:right">${v2(a.receitaC)}</td><td style="text-align:right">${v2(a.pisDevidoC)}</td><td style="text-align:right">${v2(a.cofinsDevidoC)}</td><td>${a.vencimento.split('-').reverse().join('/')}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function prEmpresa(v) { K.pr.empresa = Number(v); telaPresumido(); }
+  function prPeriodo(ano, tri) { if (ano) K.pr.ano = Number(ano); if (tri) K.pr.tri = Number(tri); telaPresumido(); }
+  async function prConfig(btn) {
+    try { await drgSubmit(btn, async () => { await req('PUT', `/empresas/${K.pr.empresa}/presumido/config`, { atividades: [...document.querySelectorAll('.kpr-at:checked')].map((i) => i.value) }); return '✓ Atividades do Lucro Presumido salvas.'; }, { msg: 'kpr-msg-cfg', depois: telaPresumido, espera: 900 }); } catch (_) {}
+  }
+  function prLinhas() {
+    const out = {};
+    const val = (i) => { const v = String(i.value || '').trim(); if (!v) return 0; const n = centDe(v); if (Number.isNaN(n)) throw new Error(`Valor inválido em ${i.dataset.comp.split('-').reverse().join('/')} — use 12.345,67.`); return n; };
+    document.querySelectorAll('.kpr-rec,.kpr-out,.kpr-ret').forEach((i) => {
+      const o = (out[i.dataset.comp] = out[i.dataset.comp] || { competencia: i.dataset.comp, porAtividade: {}, outrasC: 0, retencoes: {} });
+      if (i.classList.contains('kpr-rec')) o.porAtividade[i.dataset.at] = val(i);
+      else if (i.classList.contains('kpr-out')) o.outrasC = val(i);
+      else o.retencoes[i.dataset.k] = val(i);
+    });
+    return Object.values(out);
+  }
+  async function prMeses(btn) {
+    try { await drgSubmit(btn, async () => (await req('PUT', `/empresas/${K.pr.empresa}/presumido/meses`, { meses: prLinhas() })).mensagem, { msg: 'kpr-msg', depois: telaPresumido, espera: 900 }); } catch (_) {}
+  }
+  async function prApurar(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        await req('PUT', `/empresas/${K.pr.empresa}/presumido/meses`, { meses: prLinhas() });   // salva o que foi digitado antes de apurar
+        const r = await req('POST', `/empresas/${K.pr.empresa}/presumido/apurar`, { ano: K.pr.ano, trimestre: K.pr.tri, lancar: document.getElementById('kpr-lancar').checked });
+        const box = document.getElementById('kpr-ap'); if (box) box.innerHTML = presumidoHtml(r.apuracao);
+        return r.mensagem;
+      }, { msg: 'kpr-msg', texto: '⏳ Apurando... aguarde' });
+    } catch (_) {}
+  }
+  async function prPisCofins(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        await req('PUT', `/empresas/${K.pr.empresa}/presumido/meses`, { meses: prLinhas() });
+        const lancar = document.getElementById('kpr-lancar').checked, feitos = [];
+        for (let i = 1; i <= 3; i++) {
+          const comp = `${K.pr.ano}-${String((K.pr.tri - 1) * 3 + i).padStart(2, '0')}`;
+          feitos.push((await req('POST', `/empresas/${K.pr.empresa}/presumido/pis-cofins`, { competencia: comp, lancar })).apuracao);
+        }
+        const box = document.getElementById('kpr-pc'); if (box) box.innerHTML = pisCofinsHtml(feitos.map((a) => ({ ...a, periodo: a.competencia })));
+        return `✓ PIS/COFINS de ${feitos.length} meses apurados.`;
+      }, { msg: 'kpr-msg', texto: '⏳ Apurando... aguarde' });
+    } catch (_) {}
+  }
+  async function prCsv(btn) {
+    try { await drgSubmit(btn, async () => baixarArq(`/empresas/${K.pr.empresa}/presumido.csv`, `presumido_${K.pr.empresa}.csv`), { msg: 'kpr-msg' }); } catch (_) {}
+  }
+
   /* ── F4b: notas fiscais (NF-e) da empresa — A1 da empresa, busca na SEFAZ, importação de XML, receita para o Simples ── */
   const fsSubBar = () => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px">
-      <button type="button" class="btn ${K.fs.sub !== 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
+      <button type="button" class="btn ${K.fs.sub !== 'notas' && K.fs.sub !== 'presumido' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
+      <button type="button" class="btn ${K.fs.sub === 'presumido' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('presumido')"><i class="fa-solid fa-scale-balanced"></i> Lucro Presumido</button>
       <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais</button></div>`;
   function fsSub(s) { K.fs.sub = s; if (window.scrollTo) window.scrollTo(0, 0); telaFiscal(); }
   async function baixarArq(caminho, nome, msgId) {
@@ -1987,6 +2095,47 @@
       <div id="kct-msg" class="form-msg kc-msg"></div>
       <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Código</th><th>Conta</th><th>Tipo</th><th>Natureza</th><th></th></tr></thead><tbody>${lin}</tbody></table></div></div>`);
   }
+  /* 🗂️ F5 — plano referencial da Receita (ECD/ECF): cada conta analítica → uma conta do L100A/L300A (Real) ou P100/P150 (Presumido) */
+  async function ctReferencial() {
+    let r; try { r = await req('GET', urlCt('/referencial')); } catch (e) { return ctErro(e); }
+    if (!r.tabelas) return ctCorpo('<div class="card" style="padding:16px"><div class="kc-vazio">O regime desta empresa não usa o plano referencial do Lucro Real/Presumido (imune/isenta usa as tabelas U; MEI não escritura).</div></div>');
+    const ed = pode('contabil');
+    K.ct.ref = r;
+    const ops = K.ct.refOps = K.ct.refOps || {};
+    const chave = (g) => `${r.regime}:${g}`;
+    try { for (const g of ['1', '2', '3']) if (!ops[chave(g)]) ops[chave(g)] = (await req('GET', urlCt(`/referencial/opcoes?grupo=${g}`))).opcoes || []; } catch (e) { return ctErro(e); }
+    if (K.ct.sub !== 'referencial') return;
+    const grupo = (cod) => { const g = cod.split('.')[0]; return g === '1' ? '1' : g === '2' ? '2' : '3'; };
+    const dl = ['1', '2', '3'].map((g) => `<datalist id="kref-dl${g}">${ops[chave(g)].map((o) => `<option value="${o.codigo}">${esc(o.nome)}</option>`).join('')}</datalist>`).join('');
+    const lin = r.contas.map((c) => `<tr><td style="white-space:nowrap">${esc(c.codigo)}</td><td>${esc(c.nome)}</td>
+      <td><input class="kref-cod" data-id="${c.id}" data-orig="${esc(c.referencial)}" list="kref-dl${grupo(c.codigo)}" value="${esc(c.efetivo)}" ${ed ? '' : 'disabled'} placeholder="ex.: 1.01.01.01.01" style="width:100%;min-width:150px"></td>
+      <td>${c.erro ? `<span style="color:#B3261E">⚠ ${esc(c.erro)}</span>` : c.efetivo ? esc(c.refNome) : '<span style="color:#B3261E">sem mapeamento</span>'}
+        ${c.origem === 'padrao' ? ' <span class="kc-badge off">sugestão</span>' : c.origem === 'escritorio' ? ' <span class="kc-badge">escolhida</span>' : ''}
+        ${c.junta ? `<br><small style="color:#8A4B00">⚠ ${esc(c.junta)}</small>` : ''}</td></tr>`).join('');
+    ctCorpo(`<div class="card" style="padding:16px">${dl}
+      <p class="kc-ajuda">Cada conta analítica aponta para uma conta do plano referencial da Receita — é o de-para do bloco J da ECF e dos demonstrativos ${esc(r.tabelas.balanco.split(' — ')[0])}/${esc(r.tabelas.resultado.split(' — ')[0])}.
+        Tabelas: ${esc(r.tabelas.balanco)} · ${esc(r.tabelas.resultado)} (${esc(r.fonte)}). As contas do plano padrão já vêm com uma <b>sugestão</b>; troque onde a empresa for diferente. Campo vazio volta à sugestão.</p>
+      <p style="font-weight:700;margin:6px 0">${r.pendentes ? `<span style="color:#B3261E">⚠ ${r.pendentes} conta(s) sem mapeamento válido</span>` : '✓ Todas as contas analíticas estão mapeadas.'}</p>
+      <div class="kc-acoes">${ed ? '<button type="button" class="btn btn-primary" onclick="KCont.ctRefSalvar(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar mapeamento</button>' : ''}
+        <button type="button" class="btn btn-outline" onclick="KCont.ctRefCsv(this)"><i class="fa-solid fa-file-csv"></i> De-para (CSV) para o contador externo</button></div>
+      <div id="kct-msg" class="form-msg kc-msg"></div>
+      <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>Conta</th><th>Nome</th><th>Conta referencial</th><th>Na Receita</th></tr></thead><tbody>${lin}</tbody></table></div></div>`);
+  }
+  async function ctRefSalvar(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        const mapa = [...document.querySelectorAll('.kref-cod')].filter((i) => {
+          const c = (K.ct.ref.contas || []).find((x) => String(x.id) === i.dataset.id) || {};
+          return i.value.trim() !== (c.efetivo || '') || (i.value.trim() === '' && c.referencial);
+        }).map((i) => ({ contaId: Number(i.dataset.id), referencial: i.value.trim() }));
+        if (!mapa.length) throw new Error('Nada mudou — altere ao menos uma conta referencial.');
+        return (await req('PUT', urlCt('/referencial'), { mapa })).mensagem;
+      }, { msg: 'kct-msg', depois: telaContabil, espera: 1000 });
+    } catch (_) {}
+  }
+  async function ctRefCsv(btn) {
+    try { await drgSubmit(btn, async () => { await baixarArq(urlCt('/referencial.csv'), `plano_referencial_${K.ct.empresa}.csv`); return 'Arquivo baixado.'; }, { msg: 'kct-msg' }); } catch (_) {}
+  }
   async function ctNovaConta(btn) {
     try { await drgSubmit(btn, async () => (await req('POST', urlCt('/contas'), { codigo: document.getElementById('kpc-cod').value, nome: document.getElementById('kpc-nome').value, banco: document.getElementById('kpc-banco').checked })).mensagem, { msg: 'kct-msg', depois: telaContabil, espera: 1000 }); } catch (_) {}
   }
@@ -2050,7 +2199,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

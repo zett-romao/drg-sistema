@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.20.0';
+  const VERSAO_TELA = '0.21.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1781,13 +1781,14 @@
     if (K.fs.sub === 'notas') return telaNotas();
     if (K.fs.sub === 'presumido') return telaPresumido();
     if (K.fs.sub === 'efd') return telaEfd();
+    if (K.fs.sub === 'real') return telaReal();
     const simples = K.empresas.filter((e) => e.regime === 'simples');
     if (!simples.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa do Simples Nacional. O regime fica no cadastro da empresa (aba Empresas).</div>');
     if (!K.fs.empresa || !simples.some((e) => e.id === K.fs.empresa)) K.fs.empresa = simples[0].id;
     if (!K.fs.comp) K.fs.comp = compAnt(hojeISO().slice(0, 7), 1);
     let p; try { p = await req('GET', `/empresas/${K.fs.empresa}/simples`); } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('fiscal')) return;
-    if (!naAba('fiscal') || K.fs.sub === 'notas' || K.fs.sub === 'presumido' || K.fs.sub === 'efd') return;
+    if (!naAba('fiscal') || K.fs.sub === 'notas' || K.fs.sub === 'presumido' || K.fs.sub === 'efd' || K.fs.sub === 'real') return;
     K.fs.p = p;
     const ed = pode('fiscal');
     const cfg = p.config || {};
@@ -1994,8 +1995,9 @@
 
   /* ── F4b: notas fiscais (NF-e) da empresa — A1 da empresa, busca na SEFAZ, importação de XML, receita para o Simples ── */
   const fsSubBar = () => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:0 0 12px">
-      <button type="button" class="btn ${!['notas', 'presumido', 'efd'].includes(K.fs.sub) ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
+      <button type="button" class="btn ${!['notas', 'presumido', 'real', 'efd'].includes(K.fs.sub) ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('simples')"><i class="fa-solid fa-calculator"></i> Simples Nacional</button>
       <button type="button" class="btn ${K.fs.sub === 'presumido' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('presumido')"><i class="fa-solid fa-scale-balanced"></i> Lucro Presumido</button>
+      <button type="button" class="btn ${K.fs.sub === 'real' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('real')"><i class="fa-solid fa-book"></i> Lucro Real</button>
       <button type="button" class="btn ${K.fs.sub === 'notas' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('notas')"><i class="fa-solid fa-file-invoice"></i> Notas fiscais</button>
       <button type="button" class="btn ${K.fs.sub === 'efd' ? 'btn-primary' : 'btn-outline'}" onclick="KCont.fsSub('efd')"><i class="fa-solid fa-file-export"></i> SPED — EFD-Contribuições</button></div>`;
   function fsSub(s) { K.fs.sub = s; if (window.scrollTo) window.scrollTo(0, 0); telaFiscal(); }
@@ -2648,6 +2650,186 @@
   }
 
   /* ── ligação com o Kronos ── */
+
+  /* ── F6a: Lucro Real — cadastro (obrigada/optante, forma do ano, parte B), LALUR/LACS por período, estimativas com balancete, ajuste anual ── */
+  K.rl = { empresa: null, ano: null, per: null };
+  const MESN = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  const rlNome = (x) => { const [a, k] = x.split('-'); return k === 'AN' ? `Ajuste anual de ${a}` : k[0] === 'T' ? `${k[1]}º trimestre de ${a}` : `${MESN[Number(k) - 1]} de ${a}`; };
+  const rlVal = (c) => (c < 0 ? `<span style="color:#1B5E20">saldo negativo R$ ${v2(-c)}</span>` : `R$ ${v2(c)}`);
+  async function telaReal() {
+    const reais = K.empresas.filter((e) => e.regime === 'real');
+    if (!reais.length) return corpo(fsSubBar() + '<div class="kc-vazio">Nenhuma empresa no Lucro Real. O regime fica no cadastro da empresa (aba Empresas).</div>');
+    if (!K.rl.empresa || !reais.some((e) => e.id === K.rl.empresa)) K.rl.empresa = reais[0].id;
+    if (!K.rl.ano) K.rl.ano = Math.min(2026, Number(hojeISO().slice(0, 4)));
+    let p; try { p = await req('GET', `/empresas/${K.rl.empresa}/real?ano=${K.rl.ano}`); } catch (e) { return corpo(fsSubBar() + erroCard(e.message)); }
+    if (!naAba('fiscal') || K.fs.sub !== 'real') return;
+    K.rl.p = p;
+    if (!p.periodos.some((x) => x.periodo === K.rl.per)) K.rl.per = ((p.periodos.find((x) => !x.apuracao && x.mesesAtivos) || p.periodos[0]) || {}).periodo || null;
+    K.rl.d = JSON.parse(JSON.stringify((p.periodos.find((x) => x.periodo === K.rl.per) || {}).dados || {}));
+    rlDesenhar();
+  }
+  function rlAjustes(onde, lst, ed) {
+    const cat = K.rl.p.catalogo.ajustes, ano = String(K.rl.ano), dis = ed ? '' : 'disabled';
+    const opts = (sel) => ['A', 'E'].map((t) => `<optgroup label="${t === 'A' ? 'Adições' : 'Exclusões'}">${Object.entries(cat).filter(([, x]) => x.tipo === t && (!x.desde || ano >= x.desde)).map(([k, x]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(k)} — ${esc(x.nome)}</option>`).join('')}</optgroup>`).join('');
+    const linha = (a, i) => { const def = cat[a.codigo] || {}; const ir = a.ir === undefined ? def.ir : a.ir, cs = a.cs === undefined ? def.cs : a.cs;
+      return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:end;border-bottom:1px solid #eee;padding:6px 0">
+        <div class="form-group" style="grid-column:1/-1;margin:0"><label>Linha do LALUR/LACS</label><select data-aj="${onde}" data-i="${i}" data-k="codigo" onchange="KCont.rlLinha(this)" ${dis} style="width:100%">${opts(a.codigo)}</select></div>
+        <div class="form-group" style="margin:0"><label>Valor (R$)</label><input data-aj="${onde}" data-i="${i}" data-k="valorC" value="${rsC(a.valorC)}" inputmode="decimal" ${dis}></div>
+        <label style="display:flex;gap:6px;align-items:center;min-height:40px"><input type="checkbox" data-aj="${onde}" data-i="${i}" data-k="ir" ${ir ? 'checked' : ''} ${dis} style="width:20px;height:20px"> IRPJ</label>
+        <label style="display:flex;gap:6px;align-items:center;min-height:40px"><input type="checkbox" data-aj="${onde}" data-i="${i}" data-k="cs" ${cs ? 'checked' : ''} ${dis} style="width:20px;height:20px"> CSLL</label>
+        ${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.rlRemover('${onde}',${i})"><i class="fa-solid fa-trash"></i> Remover</button>` : ''}</div>`; };
+    return `<div>${(lst || []).map(linha).join('') || '<p class="kc-ajuda">Nenhuma adição ou exclusão.</p>'}</div>
+      ${ed ? `<button type="button" class="btn btn-outline" style="margin-top:6px" onclick="KCont.rlMais('${onde}')"><i class="fa-solid fa-plus"></i> Adição ou exclusão</button>` : ''}`;
+  }
+  function rlDesenhar() {
+    const p = K.rl.p, d = K.rl.d, cfg = p.config, cat = p.catalogo, ed = pode('fiscal'), dis = ed ? '' : 'disabled';
+    const reais = K.empresas.filter((e) => e.regime === 'real');
+    const per = p.periodos.find((x) => x.periodo === K.rl.per);
+    const k = per ? per.periodo.split('-')[1] : '';
+    const mensal = per && /^\d\d$/.test(k);
+    const campo = (rot, path, v, extra) => `<div class="form-group" style="margin:0"><label>${rot}</label><input data-rl="${path}" value="${v === undefined || v === null || v === '' ? '' : rsC(v) || '0,00'}" inputmode="decimal" ${dis} ${extra || ''}></div>`;
+    const grade = (html) => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:6px 0 10px">${html}</div>`;
+    const g = (o, kk) => (o || {})[kk];
+    const fora = p.periodos.filter((x) => x.desatualizada.length);
+    const status = (x) => !x.mesesAtivos ? 'fora de atividade' : x.desatualizada.length ? '⚠ refazer' : x.apuracao ? '✓ apurado' : 'a apurar';
+    const incs = Object.entries(cat.incentivos).filter(([, x]) => (!mensal || x.estimativa) && (!x.ate || String(K.rl.ano) <= x.ate));
+    corpo(`${fsSubBar()}<div class="card" style="padding:16px;margin:0 0 14px">
+        <div class="kc-filtros"><label>Empresa <select onchange="KCont.rlEmpresa(this.value)">${reais.map((e) => `<option value="${e.id}" ${e.id === K.rl.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
+          <label>Ano <select onchange="KCont.rlAno(this.value)">${p.anosCobertos.slice().reverse().map((a) => `<option ${Number(a) === K.rl.ano ? 'selected' : ''}>${a}</option>`).join('')}</select></label></div>
+        <h3 style="margin:12px 0 6px">Lucro Real — cadastro</h3>
+        ${grade(`<div class="form-group" style="margin:0"><label>Obrigada ou optante</label><select id="krl-obr" ${dis}><option value="">— escolha —</option><option value="sim" ${cfg.obrigada === true ? 'selected' : ''}>Obrigada ao Lucro Real</option><option value="nao" ${cfg.obrigada === false ? 'selected' : ''}>Optante pelo Lucro Real</option></select></div>
+          <div class="form-group" style="margin:0"><label>Forma de apuração de ${K.rl.ano}</label><select id="krl-forma" ${dis}><option value="">— escolha —</option><option value="T" ${p.forma === 'T' ? 'selected' : ''}>Trimestral</option><option value="A" ${p.forma === 'A' ? 'selected' : ''}>Anual (estimativas mensais)</option></select></div>
+          <div class="form-group" style="margin:0"><label>Início das atividades</label><input type="month" id="krl-ini" value="${esc(cfg.inicioAtividade)}" ${dis}></div>
+          <div class="form-group" style="margin:0"><label>Encerramento</label><input type="month" id="krl-fim" value="${esc(cfg.fimAtividade)}" ${dis}></div>`)}
+        <p class="kc-ajuda">Obrigada × optante só muda o código do DARF do IRPJ (2362/0220/2430 × 5993/3373/2456 — P&R PJ 2026). A forma do ano é irretratável depois da primeira apuração (Lei 9.430/96, art. 3º).</p>
+        <h4 style="margin:10px 0 4px">Parte B — saldo inicial</h4>
+        ${grade(`<div class="form-group" style="margin:0"><label>Vale a partir de 1º de janeiro de</label><input id="krl-pbano" inputmode="numeric" value="${cfg.parteB ? cfg.parteB.ano : ''}" placeholder="${K.rl.ano}" ${dis}></div>
+          ${['prejOpC', 'prejNopC', 'bcNegC'].map((kk, i) => `<div class="form-group" style="margin:0"><label>${['Prejuízo fiscal (atividades em geral)', 'Prejuízo fiscal não operacional', 'Base negativa da CSLL'][i]} (R$)</label><input id="krl-pb-${kk}" value="${cfg.parteB ? rsC(cfg.parteB[kk]) || '0,00' : ''}" inputmode="decimal" ${dis}></div>`).join('')}`)}
+        <p class="kc-ajuda">Os saldos que vêm de antes do Kronos (ECF do ano anterior, parte B). Mesmo sem prejuízo, informe 0 — daí em diante o Kronos leva o saldo de um período para o seguinte.</p>
+        <h4 style="margin:10px 0 4px">Atividades (só para a estimativa mensal pela receita bruta)</h4>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 14px">${Object.entries(cat.atividades).map(([kk, x]) => `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;min-height:40px"><input type="checkbox" class="krl-at" value="${kk}" style="width:20px;height:20px;flex:0 0 20px;margin:0" ${cfg.atividades.includes(kk) ? 'checked' : ''} ${dis}><span>${esc(x.nome)} <small>(IRPJ ${String(x.irpj).replace('.', ',')}% · CSLL ${String(x.csll).replace('.', ',')}%)</small></span></label>`).join('')}</div>
+        ${ed ? '<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.rlConfig(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar cadastro</button></div>' : ''}
+        <div id="krl-msg-cfg" class="form-msg kc-msg"></div></div>
+      ${!p.forma ? `<div class="kc-vazio"><a href="javascript:void 0" onclick="KCont.rlIr('krl-forma')">Escolha a forma de apuração de ${K.rl.ano} (trimestral ou anual) no cadastro acima.</a></div>` : `
+      <div class="card" style="padding:16px;margin:0 0 14px"><h3 style="margin:0 0 8px">Períodos de ${K.rl.ano} — ${p.forma === 'T' ? 'trimestral' : 'anual com estimativas'}</h3>
+        ${fora.length ? `<ul class="kc-ajuda" style="color:#8A4B00;margin:0 0 8px 18px">${fora.map((x) => `<li><a href="javascript:void 0" onclick="KCont.rlPer('${x.periodo}')">⚠ ${esc(rlNome(x.periodo))}: ${esc(x.desatualizada.join('; '))} — refaça a apuração</a></li>`).join('')}</ul>` : ''}
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px">${p.periodos.map((x) => `<button type="button" class="btn ${x.periodo === K.rl.per ? 'btn-primary' : 'btn-outline'}" style="min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center" onclick="KCont.rlPer('${x.periodo}')" ${x.mesesAtivos ? '' : 'disabled'}><span>${esc(rlNome(x.periodo).replace(/ de \d{4}$/, ''))}</span><small>${status(x)}</small></button>`).join('')}</div>
+        ${p.saldoInicioAno ? `<p class="kc-ajuda" style="margin-top:8px">Parte B em 1º/1/${K.rl.ano}: prejuízo fiscal R$ ${v2(p.saldoInicioAno.prejOpC)}${p.saldoInicioAno.prejNopC ? ` (+ não operacional R$ ${v2(p.saldoInicioAno.prejNopC)})` : ''} · base negativa R$ ${v2(p.saldoInicioAno.bcNegC)}</p>` : ''}</div>
+      ${per ? `<div class="card" style="padding:16px;margin:0 0 14px" id="krl-per"><h3 style="margin:0 0 6px">${esc(rlNome(per.periodo))}</h3>
+        ${per.desatualizada.length ? `<p class="kc-ajuda" style="color:#8A4B00"><a href="javascript:void 0" onclick="KCont.rlIr('krl-apurar')">⚠ Apuração desatualizada: ${esc(per.desatualizada.join('; '))}. Apure de novo.</a></p>` : ''}
+        <p class="kc-ajuda">${mensal ? `Lucro antes do IRPJ e da CSLL acumulado de janeiro a ${MESN[Number(k) - 1].toLowerCase()} (contabilidade): <b>${rlVal(per.lairC || 0)}</b> — usado só no balancete de suspensão/redução.` : `Lucro antes do IRPJ e da CSLL do período (contabilidade, sem o encerramento): <b>${rlVal(per.lairC || 0)}</b>. Para mudar, lance na contabilidade.`}</p>
+        ${mensal ? `<h4 style="margin:10px 0 4px">Estimativa pela receita bruta</h4>
+          ${cfg.atividades.length ? grade(cfg.atividades.map((at) => campo(`${esc(cat.atividades[at].nome.split(/[,(]/)[0])} — receita (R$)`, `receitas.${at}`, g(d.receitas, at))).join('')
+            + campo('Ganhos de capital e demais receitas (R$)', 'acrescimosC', d.acrescimosC) + campo('Aplicações financeiras com IR retido — só CSLL (R$)', 'aplicCsC', d.aplicCsC))
+            : `<p class="kc-ajuda"><a href="javascript:void 0" onclick="KCont.rlIr('krl-obr')">Marque as atividades da empresa no cadastro acima (cada uma tem o seu percentual).</a></p>`}
+          <p class="kc-ajuda">Receita bruta sem devoluções, vendas canceladas e descontos incondicionais. Percentuais do P&R PJ 2026 (XV P.013), sem o acréscimo da LC 224.</p>
+          <label style="display:flex;gap:8px;align-items:center;min-height:40px"><input type="checkbox" id="krl-bal" ${g(d.balancete, 'usar') ? 'checked' : ''} ${dis} onchange="KCont.rlBal()" style="width:20px;height:20px"> Levantar balancete de suspensão/redução (janeiro até este mês, transcrito no Diário)</label>
+          ${g(d.balancete, 'usar') ? `<div style="border-left:3px solid var(--primary,#1565C0);padding-left:10px"><h4 style="margin:6px 0 4px">Balancete — adições e exclusões acumuladas no ano</h4>${rlAjustes('bal', d.balancete.ajustes, ed)}
+            ${grade(campo('Resultado não operacional acumulado (R$, pode ser negativo)', 'balancete.rnoC', d.balancete.rnoC) + campo('Compensar prejuízo até (R$; vazio = o máximo)', 'balancete.compensar.irC', g(d.balancete.compensar, 'irC')) + campo('Compensar base negativa até (R$; vazio = o máximo)', 'balancete.compensar.csC', g(d.balancete.compensar, 'csC')))}</div>` : ''}
+          <h4 style="margin:10px 0 4px">Pago de fato (para o ajuste anual)</h4>
+          ${grade(campo('IRPJ pago no DARF (R$; vazio = o calculado)', 'pago.irC', g(d.pago, 'irC')) + campo('CSLL paga no DARF (R$; vazio = a calculada)', 'pago.csC', g(d.pago, 'csC')))}`
+        : `<h4 style="margin:10px 0 4px">LALUR / LACS — adições e exclusões</h4>${rlAjustes('aj', d.ajustes, ed)}
+          ${grade(campo('Resultado não operacional (venda de imobilizado/investimento/intangível; R$, pode ser negativo)', 'rnoC', d.rnoC) + campo('Compensar prejuízo até (R$; vazio = o máximo de 30%)', 'compensar.irC', g(d.compensar, 'irC')) + campo('Compensar base negativa até (R$; vazio = o máximo de 30%)', 'compensar.csC', g(d.compensar, 'csC')))}`}
+        <h4 style="margin:10px 0 4px">Incentivos deduzidos do IRPJ</h4>
+        ${grade(incs.map(([kk, x]) => campo(`${esc(x.nome)}${x.pct ? ` (até ${x.pct}%)` : ''} (R$)`, `incentivos.${kk}`, g(d.incentivos, kk))).join(''))}
+        <h4 style="margin:10px 0 4px">Retenções${p.forma === 'A' && k === 'AN' ? ' que não passaram pelas estimativas' : ''}</h4>
+        ${grade(Object.entries(cat.retIr).concat(Object.entries(cat.retCs)).map(([kk, n]) => campo(`${esc(n.replace(/ \(N630\/\d+\)/, ''))} (R$)`, `retencoes.${kk}`, g(d.retencoes, kk))).join(''))}
+        ${p.forma === 'A' && k === 'AN' ? '<p class="kc-ajuda">As retenções que sobraram nas estimativas e o que foi pago em cada mês entram sozinhos no ajuste.</p>' : ''}
+        <div id="krl-msg" class="form-msg kc-msg"></div>
+        <div class="kc-acoes">${ed ? `<button type="button" class="btn btn-outline" onclick="KCont.rlSalvar(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar dados</button>
+          <label style="display:flex;gap:6px;align-items:center;min-height:40px"><input type="checkbox" id="krl-lancar" checked style="width:20px;height:20px"> lançar na contabilidade</label>
+          <button type="button" class="btn btn-primary" id="krl-apurar" onclick="KCont.rlApurar(this)"><i class="fa-solid fa-calculator"></i> Apurar ${esc(rlNome(per.periodo).replace(/ de \d{4}$/, '').toLowerCase())}</button>` : ''}
+          <button type="button" class="btn btn-outline" onclick="KCont.rlCsv(this)"><i class="fa-solid fa-file-csv"></i> Apurações (CSV)</button></div></div>
+      <div class="card" style="padding:16px" id="krl-ap">${per.apuracao ? rlHtml(per.apuracao) : '<div class="kc-vazio">Este período ainda não foi apurado.</div>'}</div>` : ''}`}`);
+  }
+  function rlHtml(a) {
+    const L = (rot, v, forte) => `<tr><td>${rot}</td><td style="text-align:right;white-space:nowrap">${forte ? '<b>' : ''}${rlVal(v)}${forte ? '</b>' : ''}</td></tr>`;
+    const memo = `<ol style="margin:8px 0 0 18px">${(a.memoria || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+      ${(a.avisos || []).length ? `<ul class="kc-ajuda" style="color:#8A4B00;margin:8px 0 0 18px">${a.avisos.map((x) => `<li>⚠ ${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${a.lancamentoId || a.lancamento ? '<p><span class="kc-badge">lançado na contabilidade</span></p>' : ''}`;
+    if (a.tipo === 'estimativa') {
+      const sit = a.balancete ? { suspensao: 'SUSPENSA pelo balancete', reducao: 'REDUZIDA pelo balancete', 'sem efeito': 'pela receita bruta (o balancete não reduziu)' } : null;
+      return `<h3 style="margin:0 0 6px">${esc(rlNome(a.periodo))}: IRPJ ${rlVal(a.irpj.aPagarC)} (DARF ${a.darf.irpj}) · CSLL ${rlVal(a.csll.aPagarC)} (DARF ${a.darf.csll})</h3>
+        <div class="kc-filtros"><span>Vence ${a.vencimento.split('-').reverse().join('/')}</span>${a.balancete ? `<span>IRPJ: ${sit[a.balancete.irpj.situacao]}</span><span>CSLL: ${sit[a.balancete.csll.situacao]}</span>` : '<span>pela receita bruta</span>'}${a.irpj.retencaoSobraC || a.csll.retencaoSobraC ? `<span>Retenção para o ajuste: R$ ${v2(a.irpj.retencaoSobraC + a.csll.retencaoSobraC)}</span>` : ''}</div>${memo}`;
+    }
+    const ir = a.irpj, cs = a.csll;
+    const q = a.quotas ? `<ul style="margin:8px 0 0 18px">${[[a.quotas.irpj, 'IRPJ'], [a.quotas.csll, 'CSLL']].filter(([x]) => x.totalC > 0).map(([x, n]) => `<li><b>${n} (DARF ${x.darf}):</b> R$ ${v2(x.totalC)} — quota única até ${x.quotaUnica.vencimento.split('-').reverse().join('/')}${x.emTres ? ` · ou 3 quotas: ${x.emTres.map((y) => `R$ ${v2(y.valorC)} até ${y.vencimento.split('-').reverse().join('/')}${y.juros ? ' + juros' : ''}`).join(' · ')}` : ''}</li>`).join('')}</ul>`
+      : `<p class="kc-ajuda">Saldo positivo: quota única até ${a.vencimento.split('-').reverse().join('/')} (DARF ${a.darf.irpj} / ${a.darf.csll}), com Selic desde 1º de fevereiro + 1% no mês do pagamento.</p>`;
+    return `<h3 style="margin:0 0 6px">${esc(rlNome(a.periodo))}: IRPJ ${rlVal(ir.aPagarC)} · CSLL ${rlVal(cs.aPagarC)}</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">
+        <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>LALUR — IRPJ</th><th style="text-align:right">R$</th></tr></thead><tbody>
+          ${L('Lucro antes do IRPJ (M300/2)', ir.m300.l2)}${L('+ Adições, com a CSLL (M300/93)', ir.m300.l93)}${L('− Exclusões (M300/168)', ir.m300.l168)}${L('= Antes da compensação (M300/169)', ir.m300.l169)}${L('− Compensação de prejuízo (M300/173)', ir.m300.l173)}${L('= Lucro real (M300/175)', ir.m300.l175, 1)}
+          ${L('IRPJ 15% (N630/3)', ir.ir15C)}${L('Adicional 10% (N630/4)', ir.adicionalC)}${ir.incentivosC ? L('− Incentivos', ir.incentivosC) : ''}${L('− Retenções', ir.retencoesC)}${ir.estimativasC != null ? L('− Estimativas pagas (N630/24)', ir.estimativasC) : ''}${L('= A pagar (N630/26)', ir.aPagarC, 1)}</tbody></table></div>
+        <div class="table-responsive"><table class="data-table kc-tabela"><thead><tr><th>LACS — CSLL</th><th style="text-align:right">R$</th></tr></thead><tbody>
+          ${L('Lucro antes da CSLL (M350/2)', cs.m350.l2)}${L('+ Adições (M350/93)', cs.m350.l93)}${L('− Exclusões (M350/168)', cs.m350.l168)}${L('= Antes da compensação (M350/169)', cs.m350.l169)}${L('− Base negativa compensada (M350/173)', cs.m350.l173)}${L('= Base da CSLL (M350/175)', cs.m350.l175, 1)}
+          ${L('CSLL 9% (N670/2)', cs.csllC)}${L('− Retenções', cs.retencoesC)}${cs.estimativasC != null ? L('− Estimativas pagas (N670/19)', cs.estimativasC) : ''}${L('= A pagar (N670/21)', cs.aPagarC, 1)}</tbody></table></div></div>
+      <p class="kc-ajuda" style="margin-top:8px">Parte B: prejuízo fiscal R$ ${v2(a.parteB.antes.prejOpC + a.parteB.antes.prejNopC)} → <b>R$ ${v2(a.parteB.depois.prejOpC + a.parteB.depois.prejNopC)}</b> · base negativa R$ ${v2(a.parteB.antes.bcNegC)} → <b>R$ ${v2(a.parteB.depois.bcNegC)}</b></p>
+      ${q}${memo}
+      <p class="kc-ajuda">Os DARFs e a DCTFWeb continuam sendo gerados no portal da Receita.</p>`;
+  }
+  /* lê o que está na tela para K.rl.d (antes de redesenhar ou salvar). Devolve true se algum valor não é número. */
+  function rlLer() {
+    const d = K.rl.d; let ruim = false;
+    const porEm = (path, v) => { const ps = path.split('.'); let o = d; for (const x of ps.slice(0, -1)) o = o[x] = o[x] || {}; if (v === undefined) delete o[ps[ps.length - 1]]; else o[ps[ps.length - 1]] = v; };
+    document.querySelectorAll('[data-rl]').forEach((el) => { const t = el.value.trim(); if (!t) return porEm(el.dataset.rl, undefined); const c = centDe(t); if (Number.isNaN(c)) ruim = true; porEm(el.dataset.rl, c); });
+    document.querySelectorAll('[data-aj]').forEach((el) => {
+      const lst = el.dataset.aj === 'bal' ? ((d.balancete = d.balancete || {}).ajustes = d.balancete.ajustes || []) : (d.ajustes = d.ajustes || []);
+      const a = lst[Number(el.dataset.i)]; if (!a) return;
+      if (el.type === 'checkbox') a[el.dataset.k] = el.checked;
+      else if (el.dataset.k === 'valorC') { const c = centDe(el.value); if (Number.isNaN(c)) ruim = true; a.valorC = c; }
+      else a[el.dataset.k] = el.value;
+    });
+    const b = document.getElementById('krl-bal'); if (b) { d.balancete = d.balancete || {}; d.balancete.usar = b.checked; }
+    return ruim;
+  }
+  function rlRedesenhar() { const y = window.scrollY; rlDesenhar(); window.scrollTo(0, y); }
+  function rlLista(onde) { const d = K.rl.d; if (onde === 'bal') { d.balancete = d.balancete || { usar: true }; return (d.balancete.ajustes = d.balancete.ajustes || []); } return (d.ajustes = d.ajustes || []); }
+  function rlMais(onde) { rlLer(); rlLista(onde).push({ codigo: '92', valorC: 0 }); rlRedesenhar(); }
+  function rlRemover(onde, i) { rlLer(); rlLista(onde).splice(i, 1); rlRedesenhar(); }
+  function rlLinha(el) { rlLer(); const a = rlLista(el.dataset.aj)[Number(el.dataset.i)]; if (a) { delete a.ir; delete a.cs; } rlRedesenhar(); }   // linha nova → IRPJ/CSLL do catálogo
+  function rlBal() { rlLer(); rlRedesenhar(); }
+  function rlIr(id) { const el = document.getElementById(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (el.focus) el.focus(); } }
+  function rlEmpresa(v) { K.rl.empresa = Number(v); K.rl.per = null; telaReal(); }
+  function rlAno(v) { K.rl.ano = Number(v); K.rl.per = null; telaReal(); }
+  function rlPer(per) { K.rl.per = per; telaReal().then(() => rlIr('krl-per')); }
+  async function rlConfig(btn) {
+    const v = (id) => (document.getElementById(id) || {}).value || '';
+    try {
+      await drgSubmit(btn, async () => {
+        const corpoCfg = { atividades: [...document.querySelectorAll('.krl-at:checked')].map((i) => i.value), inicioAtividade: v('krl-ini'), fimAtividade: v('krl-fim') };
+        if (v('krl-obr')) corpoCfg.obrigada = v('krl-obr') === 'sim';
+        corpoCfg.anos = { [K.rl.ano]: v('krl-forma') };
+        if (v('krl-pbano').trim()) {
+          const pb = { ano: Number(v('krl-pbano')) };
+          for (const kk of ['prejOpC', 'prejNopC', 'bcNegC']) { const c = centDe(v(`krl-pb-${kk}`)); if (Number.isNaN(c)) throw new Error('Parte B: valor que não é número (use 1234,56).'); pb[kk] = c; }
+          corpoCfg.parteB = pb;
+        }
+        return (await req('PUT', `/empresas/${K.rl.empresa}/real/config`, corpoCfg)).mensagem;
+      }, { msg: 'krl-msg-cfg', depois: telaReal, espera: 900 });
+    } catch (_) {}
+  }
+  async function rlGravar() {
+    if (rlLer()) throw new Error('Há um valor em reais que não é número (use 1234,56).');
+    return req('PUT', `/empresas/${K.rl.empresa}/real/periodo/${K.rl.per}`, K.rl.d);
+  }
+  async function rlSalvar(btn) {
+    // redesenha DENTRO da ação: a mensagem cai na caixa nova e fica visível (regra nº 1)
+    try { await drgSubmit(btn, async () => { const m = (await rlGravar()).mensagem; await telaReal(); return m; }, { msg: 'krl-msg' }); } catch (_) {}
+  }
+  async function rlApurar(btn) {
+    try {
+      await drgSubmit(btn, async () => {
+        await rlGravar();   // grava o que foi digitado antes de apurar
+        const r = await req('POST', `/empresas/${K.rl.empresa}/real/apurar`, { periodo: K.rl.per, lancar: document.getElementById('krl-lancar').checked });
+        await telaReal();   // situação dos períodos e o resultado novo; a mensagem cai na caixa redesenhada
+        return r.mensagem;
+      }, { msg: 'krl-msg', texto: '⏳ Apurando... aguarde' });
+    } catch (_) {}
+  }
+  async function rlCsv(btn) {
+    try { await drgSubmit(btn, async () => baixarArq(`/empresas/${K.rl.empresa}/real.csv`, `lucro_real_${K.rl.empresa}.csv`), { msg: 'krl-msg' }); } catch (_) {}
+  }
+
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso, buscarReceita, empVista, consultarTodas,
     aba: (k) => { K.aba = k; abrir(); },
@@ -2660,7 +2842,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, ctEcfAno, ctEcfSalvar, ctEcfBaixar, ecfLer, ecfRedesenhar, ecfMais, ecfRemover, ecfIr, ecfPresumido, efdEmpresa, efdComp, efdSalvar, efdBaixar, efdMais, efdRemover, efdIr, efdPresumido, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, ctEcfAno, ctEcfSalvar, ctEcfBaixar, ecfLer, ecfRedesenhar, ecfMais, ecfRemover, ecfIr, ecfPresumido, efdEmpresa, efdComp, efdSalvar, efdBaixar, efdMais, efdRemover, efdIr, efdPresumido, rlEmpresa, rlAno, rlPer, rlConfig, rlSalvar, rlApurar, rlCsv, rlMais, rlRemover, rlLinha, rlBal, rlIr, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),

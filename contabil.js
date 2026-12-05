@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const KC_API_URL = 'https://api-contabil.drsystems.dev.br';   // AWS Lightsail SP 54.21.3.211 (03/12/2026); reserva: https://54-21-3-211.sslip.io
-  const VERSAO_TELA = '0.16.0';
+  const VERSAO_TELA = '0.17.0';
   const api = () => { try { return (localStorage.getItem('kc_api') || KC_API_URL || '').replace(/\/+$/, ''); } catch (_) { return KC_API_URL; } };
 
   const K = { eu: null, empresas: [], acessos: [], aba: 'empresas', inativas: false, checadoPara: null };
@@ -1469,14 +1469,14 @@
     if (!K.ct.de) { K.ct.de = h.slice(0, 4) + '-01-01'; K.ct.ate = h; }
     try { K.ct.contas = (await req('GET', urlCt('/contas'))).contas || []; } catch (e) { return corpo(erroCard(e.message)); }
     if (!naAba('contabil')) return;
-    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['referencial', 'Plano referencial (SPED)'], ['periodos', 'Períodos']];
+    const subs = [['lancamentos', 'Lançamentos'], ['relatorios', 'Balancete · DRE · Balanço'], ['conciliacao', 'Conciliação bancária'], ['plano', 'Plano de contas'], ['referencial', 'Plano referencial (SPED)'], ['periodos', 'Períodos'], ['ecd', 'SPED — ECD']];
     corpo(`<div class="card" style="padding:16px;margin:0 0 14px">
         <div class="kc-filtros"><label>Empresa <select id="kct-emp" onchange="KCont.ctEmpresa(this.value)">${K.empresas.map((e) => `<option value="${e.id}" ${e.id === K.ct.empresa ? 'selected' : ''}>${esc(e.razaoSocial)}</option>`).join('')}</select></label>
           <label>De <input type="date" id="kct-de" value="${K.ct.de}"></label><label>Até <input type="date" id="kct-ate" value="${K.ct.ate}"></label>
           <button type="button" class="btn btn-outline" onclick="KCont.ctFiltrar()"><i class="fa-solid fa-filter"></i> Aplicar</button></div>
         <div class="kc-acoes">${subs.map(([k, t]) => `<button type="button" class="btn ${K.ct.sub === k ? 'btn-primary' : 'btn-outline'}" onclick="KCont.ctSub('${k}')">${t}</button>`).join('')}</div>
       </div><div id="kct-corpo"><div class="kc-vazio">⏳ Carregando…</div></div>`);
-    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, referencial: ctReferencial, periodos: ctPeriodos })[K.ct.sub]();
+    ({ lancamentos: ctLancamentos, relatorios: ctRelatorios, conciliacao: ctConciliacao, plano: ctPlano, referencial: ctReferencial, periodos: ctPeriodos, ecd: ctEcd })[K.ct.sub]();
   }
   const ctCorpo = (html) => { const el = document.getElementById('kct-corpo'); if (el) el.innerHTML = html; };
   const ctErro = (e) => ctCorpo(erroCard(e.message));
@@ -2189,6 +2189,73 @@
     } catch (_) {}
   }
 
+  /* 📚 F5b — SPED ECD: configuração do livro, prévia validada e o arquivo .txt para o PGE (o sistema não assina nem transmite) */
+  const ASSIN = [['001', 'A própria empresa (e-CNPJ)'], ['205', 'Administrador'], ['203', 'Diretor'], ['801', 'Empresário'], ['401', 'Titular – PF – EIRELI'], ['309', 'Procurador'], ['313', 'Liquidante'], ['312', 'Inventariante'], ['999', 'Outros']];
+  async function ctEcd() {
+    const ano = K.ct.ecdAno = K.ct.ecdAno || new Date().getFullYear() - 1;
+    let r; try { r = await req('GET', urlCt(`/ecd?ano=${ano}`)); } catch (e) { return ctErro(e); }
+    if (K.ct.sub !== 'ecd') return;
+    const ed = pode('contabil'), c = r.config || {}, rp = c.responsavel || {}, ct = c.contador || {}, pv = r.previa || {}, rs = pv.resumo;
+    const dis = ed ? '' : 'disabled';
+    const lista = (xs, cor) => xs.map((x) => `<li style="color:${cor};margin:3px 0">${esc(x)}</li>`).join('');
+    ctCorpo(`<div class="card" style="padding:16px">
+      <p class="kc-ajuda">A ECD (SPED Contábil, leiaute 9) é o Livro Diário digital do ano. O Kronos monta o arquivo inteiro a partir do plano, dos saldos e dos lançamentos;
+        <b>quem valida, assina (e-CPF do contador e certificado de quem responde pela empresa) e transmite é você, no PGE da Receita</b>.</p>
+      <p style="font-weight:700;margin:6px 0">${r.obrigacao && r.obrigacao.obrigada ? '📌 ' : 'ℹ️ '}${esc((r.obrigacao || {}).texto || '')}${r.prazo ? ` · prazo: ${dBR(r.prazo)}` : ''}</p>
+      <div class="kc-filtros"><label>Ano-calendário <input type="number" id="kecd-ano" value="${ano}" min="2000" max="2100" style="width:110px"></label>
+        <label>Nº de ordem do livro <input type="number" id="kecd-num" value="${r.numOrd || 1}" min="1" style="width:110px"></label>
+        <button type="button" class="btn btn-outline" onclick="KCont.ctEcdAno()"><i class="fa-solid fa-rotate"></i> Ver o ano</button></div>
+    </div>
+    <div class="card" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Prévia ${pv.dtIni ? `(${dBR(pv.dtIni)} a ${dBR(pv.dtFin)})` : ''}</h3>
+      ${pv.ok ? `<p style="color:#1E7B34;font-weight:700">✓ O arquivo passa nas regras do validador que o Kronos replica — pronto para o PGE.</p>` : `<p style="color:#B3261E;font-weight:700">⚠ Falta resolver antes de gerar:</p><ul>${lista(pv.erros || [], '#B3261E')}</ul>`}
+      ${(pv.avisos || []).length ? `<p style="font-weight:700;margin:8px 0 2px">Avisos (não impedem o arquivo):</p><ul>${lista(pv.avisos, '#8A4B00')}</ul>` : ''}
+      ${rs ? `<p class="kc-ajuda">${rs.lancamentos} lançamento(s) · ${rs.contas} conta(s) no plano do arquivo · ${pv.linhas} linhas · Ativo no fim: ${brl(rs.ativoC)} · Resultado: ${brl(rs.resultadoC)} · Plano referencial: ${esc(rs.referencial)}</p>` : ''}
+      <div id="kct-msg" class="form-msg kc-msg"></div>
+      ${ed ? `<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.ctEcdBaixar(this)" ${pv.ok ? '' : 'disabled'}><i class="fa-solid fa-download"></i> Baixar ECD (.txt)</button></div>` : ''}
+    </div>
+    <div class="card" style="padding:16px;margin-top:14px"><h3 style="margin:0 0 8px">Dados do livro e dos signatários</h3>
+      <p class="kc-ajuda">O contador (signatário 900) vem do <b>responsável técnico</b> do cadastro do escritório: nome, CPF, CRC e e-mail. Aqui entram só o telefone e, se houver, a certidão de regularidade do CRC.</p>
+      <div class="kc-filtros">
+        <div class="form-group"><label>NIRE (Junta Comercial)</label><input id="kecd-nire" value="${esc(c.nire)}" ${dis} placeholder="11 dígitos — vazio para sociedade simples/cartório"></div>
+        <div class="form-group"><label>Natureza do livro</label><input id="kecd-nat" value="${esc(c.natureza)}" ${dis}></div>
+        <div class="form-group"><label>Arquivamento dos atos constitutivos</label><input type="date" id="kecd-dtarq" value="${esc(c.dtArq)}" ${dis}></div>
+        <div class="form-group"><label>Arquivamento da conversão (se houve)</label><input type="date" id="kecd-dtconv" value="${esc(c.dtArqConv)}" ${dis}></div>
+        <div class="form-group"><label>Quem assina pela empresa</label><select id="kecd-cod" ${dis} onchange="document.getElementById('kecd-pf').style.display=this.value==='001'?'none':''">${ASSIN.map(([k, t]) => `<option value="${k}" ${String(rp.codAssin || '001') === k ? 'selected' : ''}>${k} — ${esc(t)}</option>`).join('')}</select></div>
+        <div class="form-group" style="align-self:end"><label style="display:flex;gap:8px;align-items:center;min-height:40px;text-align:left"><input type="checkbox" id="kecd-gp" ${c.grandePorte ? 'checked' : ''} ${dis} style="width:auto;min-height:0"> Sociedade de grande porte (Lei 11.638/2007)</label></div>
+      </div>
+      <div id="kecd-pf" class="kc-filtros" style="${String(rp.codAssin || '001') === '001' ? 'display:none' : ''}">
+        <div class="form-group"><label>Nome de quem assina</label><input id="kecd-rnome" value="${esc(rp.nome)}" ${dis}></div>
+        <div class="form-group"><label>CPF</label><input id="kecd-rcpf" value="${esc(rp.cpf)}" ${dis} inputmode="numeric"></div>
+        <div class="form-group"><label>E-mail</label><input id="kecd-remail" value="${esc(rp.email)}" ${dis}></div>
+        <div class="form-group"><label>Telefone</label><input id="kecd-rfone" value="${esc(rp.fone)}" ${dis} inputmode="tel"></div>
+      </div>
+      <div class="kc-filtros">
+        <div class="form-group"><label>Telefone do contador (com DDD)</label><input id="kecd-cfone" value="${esc(ct.fone)}" ${dis} inputmode="tel"></div>
+        <div class="form-group"><label>Nº da certidão de regularidade do CRC</label><input id="kecd-cseq" value="${esc(ct.numSeqCrc)}" ${dis}></div>
+        <div class="form-group"><label>Validade da certidão</label><input type="date" id="kecd-cdt" value="${esc(ct.dtCrc)}" ${dis}></div>
+      </div>
+      <div id="kecd-msg" class="form-msg kc-msg"></div>
+      ${ed ? '<div class="kc-acoes"><button type="button" class="btn btn-primary" onclick="KCont.ctEcdSalvar(this)"><i class="fa-solid fa-floppy-disk"></i> Salvar dados da ECD</button></div>' : ''}
+    </div>`);
+  }
+  function ctEcdAno() { K.ct.ecdAno = Number(document.getElementById('kecd-ano').value) || K.ct.ecdAno; ctEcd(); }
+  async function ctEcdSalvar(btn) {
+    const v = (id) => document.getElementById(id).value.trim();
+    try {
+      await drgSubmit(btn, async () => (await req('PUT', urlCt('/ecd/config'), { nire: v('kecd-nire'), natureza: v('kecd-nat'), dtArq: v('kecd-dtarq'), dtArqConv: v('kecd-dtconv'),
+        grandePorte: document.getElementById('kecd-gp').checked,
+        responsavel: { codAssin: v('kecd-cod'), nome: v('kecd-rnome'), cpf: v('kecd-rcpf'), email: v('kecd-remail'), fone: v('kecd-rfone') },
+        contador: { fone: v('kecd-cfone'), numSeqCrc: v('kecd-cseq'), dtCrc: v('kecd-cdt') } })).mensagem, { msg: 'kecd-msg', depois: ctEcd, espera: 1000 });
+    } catch (_) {}
+  }
+  async function ctEcdBaixar(btn) {
+    const ano = Number(document.getElementById('kecd-ano').value) || K.ct.ecdAno, n = Number(document.getElementById('kecd-num').value) || 1;
+    const emp = K.empresas.find((e) => e.id === K.ct.empresa) || {};
+    try {
+      await drgSubmit(btn, async () => { await baixarArq(urlCt(`/ecd.txt?ano=${ano}&numOrd=${n}`), `ECD_${String(emp.cnpj || '').replace(/\D/g, '')}_${ano}_livro${n}.txt`); return '✓ ECD baixada — agora é validar, assinar e transmitir no PGE.'; }, { msg: 'kct-msg', texto: '⏳ Gerando a ECD... aguarde' });
+    } catch (_) {}
+  }
+
   /* ── ligação com o Kronos ── */
   window.KCont = {
     abrir, fechar, editar, modoMudou, salvar, ativar, acesso, salvarAcesso, removerAcesso,
@@ -2202,7 +2269,7 @@
     filtroOp, filtrarOp, gerarTarefas, novaTarefa, editarTarefa, salvarTarefa, concluirTarefa, confirmarConclusao, dispensarTarefa, confirmarDispensa, reabrirTarefa,
     modelos, salvarModelo, ativarModelo, obrigacoesEmpresa, salvarObrigacoes, portalEmpresa, addContato, removerContato, enviarDoc, visibilidadeDoc, baixarDoc, caixaEntrada, vistoDoc,
     importar, importarPrevia, chavesApi, criarChave, revogarChave,
-    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
+    fsEmpresa, fsComp, fsConfig, fsMeses, fsApurar, fsCsv, fsTot, fsSub, prEmpresa, prPeriodo, prConfig, prMeses, prApurar, prPisCofins, prCsv, ctRefSalvar, ctRefCsv, ctEcdAno, ctEcdSalvar, ctEcdBaixar, nfCert, nfCertRemover, nfCapturar, nfNfse, nfCiencia, nfImportar, nfSimples, nfCsv, nfXml, ctEmpresa, ctFiltrar, ctSub, ctNovo, ctMaisPartida, ctSomar, ctSalvar, ctFolha, ctFolhaVer, ctFolhaLancar, ctEstornar, ctConfEstorno, ctAbertura, ctSalvarAbertura, ctRazao, ctEncerrar, ctBaixar,
     ctConta, ctImportar, ctAuto, ctConciliar, ctClassificar, ctIgnorar, ctConfIgnorar, ctNovaConta, ctAltConta, ctFecharMes, ctReabrir, ctConfReabrir, exportarTudo,
     configNfse, salvarCertNfse, salvarConfigNfse, ambienteNfse, producaoNfse, emitirNfse, loteNfse, verNfse, cancelarNfse, confirmarCancNfse, baixarNfse,
     _cat: (t) => ((K.categorias || {})[t] || []).map((c) => `<option>${esc(c)}</option>`).join(''),
